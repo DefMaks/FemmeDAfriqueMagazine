@@ -30,6 +30,9 @@
       ],
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Cette application n'utilise pas votre position. Certaines bibliothèques externes peuvent y faire référence, mais aucune donnée de localisation n'est collectée ni utilisée.",
+        "NSCameraUsageDescription": "Femme d'Afrique Magazine utilise votre appareil photo pour vous permettre de prendre une photo afin de personnaliser votre photo de profil utilisateur.",
+        "NSPhotoLibraryUsageDescription": "Femme d'Afrique Magazine accède à votre galerie photo pour vous permettre de choisir une image afin de personnaliser votre photo de profil utilisateur.",
+        "NSPhotoLibraryAddUsageDescription": "Femme d'Afrique Magazine peut enregistrer des images dans votre galerie photo pour vous permettre de sauvegarder des visuels d'articles ou des couvertures de magazines.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -60,7 +63,14 @@
       ]
     },
     "plugins": [
-      "./plugins/withPortraitOptional.js"
+      "./plugins/withPortraitOptional.js",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Femme d'Afrique Magazine accède à votre galerie photo pour vous permettre de choisir une image afin de personnaliser votre photo de profil utilisateur.",
+          "cameraPermission": "Femme d'Afrique Magazine utilise votre appareil photo pour vous permettre de prendre une photo afin de personnaliser votre photo de profil utilisateur."
+        }
+      ]
     ],
     "web": {
       "favicon": "./assets/favicon.png"

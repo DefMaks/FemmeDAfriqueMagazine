@@ -90,12 +90,18 @@ function MainTabs() {
                     focus: () => analyticsService.trackScreenView('Découvrir'),
                 }}
             />
-            {Platform.OS !== 'ios' && (
-                <Tab.Screen
-                    name="Boutique"
-                    component={ShopScreen}
-                    options={{
-                        tabBarIcon: ({ focused }) => (
+            <Tab.Screen
+                name="Boutique"
+                component={ShopScreen}
+                options={{
+                    tabBarIcon: ({ focused }) => (
+                        Platform.OS === 'ios' ? (
+                            <Ionicons
+                                name={focused ? 'book' : 'book-outline'}
+                                size={24}
+                                color={focused ? Colors.primary : '#8E8E93'}
+                            />
+                        ) : (
                             <>
                                 <Ionicons
                                     name={focused ? 'bag' : 'bag-outline'}
@@ -104,13 +110,21 @@ function MainTabs() {
                                 />
                                 <Text>Boutique</Text>
                             </>
-                        ),
-                        tabBarLabel: ({ focused }) => (
+                        )
+                    ),
+                    tabBarLabel: ({ focused }) => (
+                        Platform.OS === 'ios' ? (
+                            <Text style={{ fontSize: 11, fontWeight: focused ? '600' : '500', color: focused ? Colors.primary : '#8E8E93', marginTop: 2 }}>
+                                Kiosque
+                            </Text>
+                        ) : (
                             <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF', marginTop: 4 }}>
                                 Boutique
                             </Text>
-                        ),
-                        tabBarButton: (props) => (
+                        )
+                    ),
+                    ...(Platform.OS !== 'ios' ? {
+                        tabBarButton: (props: any) => (
                             <TouchableOpacity
                                 onPress={props.onPress}
                                 accessibilityLabel={props.accessibilityLabel}
@@ -137,12 +151,12 @@ function MainTabs() {
                                 <Ionicons name="bag" size={26} color="#FFFFFF" />
                             </TouchableOpacity>
                         ),
-                    }}
-                    listeners={{
-                        focus: () => analyticsService.trackScreenView('Boutique'),
-                    }}
-                />
-            )}
+                    } : {}),
+                }}
+                listeners={{
+                    focus: () => analyticsService.trackScreenView('Boutique'),
+                }}
+            />
             <Tab.Screen
                 name="Favoris"
                 component={SavedScreen}

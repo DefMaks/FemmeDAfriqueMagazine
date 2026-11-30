@@ -36,6 +36,7 @@ import { centralPaymentService, PaymentRequest } from '../services/centralPaymen
 import Constants from 'expo-constants';
 import { supabase } from '../lib/supabase';
 import { purchaseHistoryService } from '../services/purchaseHistoryService';
+import { profileService } from '../services/profileService';
 import { ShopSkeleton } from '../components/PageSkeletons';
 import { decodeHtmlEntities } from '../utils/textUtils';
 
@@ -188,9 +189,20 @@ const ShopScreen = () => {
 
     const handleOpenCheckout = async (mag: Magazine) => {
         if (Platform.OS === 'ios') {
+            try {
+                const profile = await profileService.getCurrentProfile();
+                const hasSession = profile !== null && !!(profile.id || profile.email);
+                if (hasSession) {
+                    await downloadPdf(mag);
+                    return;
+                }
+            } catch (err) {
+                console.warn('Erreur vérification profil iOS:', err);
+            }
+
             Alert.alert(
                 'Édition Numérique',
-                'Connectez-vous avec votre compte lecteur Femme d\'Afrique pour accéder à vos magazines acquis.',
+                'Connectez-vous avec votre compte lecteur Femme d\'Afrique pour accéder à vos magazines.',
                 [
                     { text: 'Annuler', style: 'cancel' },
                     { text: 'Se connecter', onPress: () => navigation.navigate('AuthScreen') }
@@ -465,7 +477,7 @@ const ShopScreen = () => {
         <View style={styles.container}>
             <View style={styles.headerContainer}>
                 <Image source={require('../../assets/FDA-white.png')} style={styles.headerLogo} resizeMode="contain" />
-                <Text style={styles.header}>Boutique</Text>
+                <Text style={styles.header}>{Platform.OS === 'ios' ? 'Kiosque Numérique' : 'Boutique'}</Text>
             </View>
             {Platform.OS !== 'ios' && (
                 <TrustBadge
