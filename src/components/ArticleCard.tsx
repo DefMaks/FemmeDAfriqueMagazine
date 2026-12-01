@@ -13,7 +13,7 @@ const GRID_CARD_WIDTH = (screenWidth - 44) / 2;
 interface ArticleCardProps {
   article: Post;
   onPress: () => void;
-  variant?: 'horizontal' | 'vertical' | 'compact' | 'grid';
+  variant?: 'horizontal' | 'vertical' | 'compact' | 'grid' | 'featured';
   showActions?: boolean;
   showImage?: boolean;
   titleStyle?: StyleProp<TextStyle>;
@@ -106,6 +106,48 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
       console.error('Erreur partage:', error);
     }
   };
+
+  // Variant featured (grande carte pleine largeur pour la tête d'un encart 1+2)
+  if (variant === 'featured') {
+    return (
+      <TouchableOpacity style={styles.featuredCard} activeOpacity={0.85} onPress={onPress}>
+        {showImage && (
+          <View style={styles.imageWrapper}>
+            <AppImage
+              source={{ uri: imageUrl || undefined }}
+              style={styles.featuredImage}
+              resizeMode="cover"
+              borderRadius={14}
+              fallbackIcon="newspaper-outline"
+            />
+            {showActions && (
+              <View style={styles.actionsOverlay}>
+                <TouchableOpacity style={styles.actionBtn} onPress={handleShare}>
+                  <Ionicons name="share-social-outline" size={16} color="#FFF" />
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.actionBtn} onPress={toggleSave} disabled={isLoading}>
+                  <Ionicons
+                    name={isSaved ? 'heart' : 'heart-outline'}
+                    size={16}
+                    color={isSaved ? '#FF4D67' : '#FFF'}
+                  />
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
+        <View style={styles.featuredContent}>
+          <Text style={[styles.featuredTitle, titleStyle]} numberOfLines={titleNumberOfLines ?? 3}>
+            {formatTitle(article.title?.rendered || '')}
+          </Text>
+          <View style={styles.metaItem}>
+            <Ionicons name="time-outline" size={12} color={Colors.textLight} />
+            <Text style={styles.metaText}>{formatDate(article.date)}</Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  }
 
   // Variant grid (pour le bloc 2 colonnes x 3 lignes comme Mines)
   if (variant === 'grid') {
@@ -452,6 +494,40 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.textLight,
     marginLeft: 4,
+  },
+  // Featured card (tête d'encart 1+2)
+  featuredCard: {
+    backgroundColor: Colors.backgroundLight,
+    borderRadius: 16,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    overflow: 'hidden',
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.shadow,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 3,
+      },
+    }),
+  },
+  featuredImage: {
+    width: '100%',
+    height: 195,
+    backgroundColor: Colors.borderLight,
+  },
+  featuredContent: {
+    padding: 14,
+  },
+  featuredTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.text,
+    lineHeight: 23,
+    marginBottom: 8,
   },
   // Vertical card
   verticalCard: {

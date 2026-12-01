@@ -44,6 +44,7 @@ type HomeScreenNavigationProp = NativeStackNavigationProp<RootStackParamList> & 
 const SLIDER_TAG_ID = 184;
 const ESPACE_TENDRESSE_ID = 2483;
 const ENTREPRENEURIAT_ID = 115;
+const DIGITALE_GEEK_ID = 15311;
 const MINES_ID = 146;
 const GASTRONOMIE_ID = 20;
 const ENFER_DES_FEMMES_ID = 2361;
@@ -53,6 +54,7 @@ const HomeScreen = () => {
     const [sliderPosts, setSliderPosts] = useState<Post[]>([]);
     const [espaceTendressePosts, setEspaceTendressePosts] = useState<Post[]>([]);
     const [entrepreneuriatPosts, setEntrepreneuriatPosts] = useState<Post[]>([]);
+    const [digitaleGeekPosts, setDigitaleGeekPosts] = useState<Post[]>([]);
     const [minesPosts, setMinesPosts] = useState<Post[]>([]);
     const [gastronomiePosts, setGastronomiePosts] = useState<Post[]>([]);
     const [enferDesFemmesPosts, setEnferDesFemmesPosts] = useState<Post[]>([]);
@@ -98,6 +100,7 @@ const HomeScreen = () => {
                 sliderData,
                 espaceTendresseData,
                 entrepreneuriatData,
+                digitaleGeekData,
                 minesData,
                 gastronomieData,
                 enferDesFemmesData,
@@ -106,6 +109,7 @@ const HomeScreen = () => {
                 getPostsByTag(SLIDER_TAG_ID, 1, 4).catch(() => []),
                 getPostsByCategory(ESPACE_TENDRESSE_ID, 1, 5).catch(() => []),
                 getPostsByCategory(ENTREPRENEURIAT_ID, 1, 4).catch(() => []),
+                getPostsByCategory(DIGITALE_GEEK_ID, 1, 3).catch(() => []),
                 getPostsByCategory(MINES_ID, 1, 6).catch(() => []),
                 getPostsByCategory(GASTRONOMIE_ID, 1, 4).catch(() => []),
                 getPostsByCategory(ENFER_DES_FEMMES_ID, 1, 5).catch(() => []),
@@ -115,6 +119,7 @@ const HomeScreen = () => {
             setSliderPosts(sliderData);
             setEspaceTendressePosts(espaceTendresseData);
             setEntrepreneuriatPosts(entrepreneuriatData);
+            setDigitaleGeekPosts(digitaleGeekData.slice(0, 3));
             setMinesPosts(minesData.slice(0, 6));
             setGastronomiePosts(gastronomieData);
             setEnferDesFemmesPosts(enferDesFemmesData);
@@ -138,6 +143,7 @@ const HomeScreen = () => {
                 latestData,
                 espaceTendresseData,
                 entrepreneuriatData,
+                digitaleGeekData,
                 minesData,
                 gastronomieData,
                 enferDesFemmesData,
@@ -146,6 +152,7 @@ const HomeScreen = () => {
                 getPosts(1, 4).catch(() => []),
                 getPostsByCategory(ESPACE_TENDRESSE_ID, 1, 5).catch(() => []),
                 getPostsByCategory(ENTREPRENEURIAT_ID, 1, 4).catch(() => []),
+                getPostsByCategory(DIGITALE_GEEK_ID, 1, 3).catch(() => []),
                 getPostsByCategory(MINES_ID, 1, 6).catch(() => []),
                 getPostsByCategory(GASTRONOMIE_ID, 1, 4).catch(() => []),
                 getPostsByCategory(ENFER_DES_FEMMES_ID, 1, 5).catch(() => []),
@@ -155,6 +162,7 @@ const HomeScreen = () => {
             setLatestPosts(latestData);
             setEspaceTendressePosts(espaceTendresseData);
             setEntrepreneuriatPosts(entrepreneuriatData);
+            setDigitaleGeekPosts(digitaleGeekData.slice(0, 3));
             setMinesPosts(minesData.slice(0, 6));
             setGastronomiePosts(gastronomieData);
             setEnferDesFemmesPosts(enferDesFemmesData);
@@ -303,6 +311,34 @@ const HomeScreen = () => {
             )}
 
             <AdBanner provider="supabase" zone="home" />
+
+            {/* Digitale et Geek : Encart 1+2 (1 article principal + 2 secondaires en grille) */}
+            {digitaleGeekPosts.length > 0 && (
+                <View style={styles.section}>
+                    <SectionHeader
+                        title="Digitale et Geek"
+                        onSeeAll={() => handleSeeAllCategory(DIGITALE_GEEK_ID, 'Digitale et Geek')}
+                    />
+                    <ArticleCard
+                        key={`dg_lead_${digitaleGeekPosts[0].id}`}
+                        article={digitaleGeekPosts[0]}
+                        onPress={() => handleArticlePress(digitaleGeekPosts[0])}
+                        variant="featured"
+                    />
+                    {digitaleGeekPosts.length > 1 && (
+                        <View style={styles.minesGrid}>
+                            {digitaleGeekPosts.slice(1, 3).map((post, index) => (
+                                <ArticleCard
+                                    key={`dg_sub_${post.id}_${index}`}
+                                    article={post}
+                                    onPress={() => handleArticlePress(post)}
+                                    variant="grid"
+                                />
+                            ))}
+                        </View>
+                    )}
+                </View>
+            )}
 
             {/* Mines : 2 colonnes x 3 lignes (avant Gastronomie) */}
             {minesPosts.length > 0 && (
