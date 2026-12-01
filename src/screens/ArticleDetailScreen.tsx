@@ -40,6 +40,25 @@ const allowComments = false;
 // Zone ID pour les pubs dans l'écran de lecture
 const IN_READ_AD_ZONE_ID = 18751;
 
+// Cache mémoire des avatars vérifiés par ID d'auteur (contourne le bug mpp_avatar dans _embedded)
+const authorAvatarCache = new Map<number, string | null>();
+
+const getAuthorInitials = (name?: string): string => {
+  if (!name) return '?';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+};
+
+const getSafeGravatarUrl = (author: any): string | null => {
+  const raw = author?.avatar_urls?.['96'] || author?.avatar_urls?.['48'] || author?.avatar_urls?.['24'] || null;
+  if (!raw || typeof raw !== 'string') return null;
+  if (raw.includes('gravatar.com/avatar/')) {
+    return raw.replace(/([?&])s=\d+/, '$1s=192');
+  }
+  return raw;
+};
+
 type ArticleDetailScreenProps = {
   route?: { params?: { article?: Post } };
   navigation: any;
@@ -51,6 +70,15 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
 
   const [isSaved, setIsSaved] = useState(false);
   const [authorPostCount, setAuthorPostCount] = useState<number | null>(null);
+  const [authorAvatarUrl, setAuthorAvatarUrl] = useState<string | null>(() => {
+    const embAuthor = article?._embedded?.author?.[0];
+    if (!embAuthor) return null;
+    if (embAuthor.id && authorAvatarCache.has(embAuthor.id)) {
+      return authorAvatarCache.get(embAuthor.id) ?? null;
+    }
+    return getSafeGravatarUrl(embAuthor);
+  });
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [inReadAds, setInReadAds] = useState<any[]>([]);
   const scrollViewRef = useRef<any>(null);
@@ -67,6 +95,44 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
 
   const insets = useSafeAreaInsets();
   const topButtonOffset = insets.top > 0 ? insets.top + 6 : (Platform.OS === 'ios' ? 44 : 36);
+
+  // Récupérer le vrai avatar de l'auteur via /users/{id} (évite le bug Metronet mpp_avatar qui renvoie l'image de l'article dans _embedded)
+  const fetchVerifiedAuthorAvatar = async (embAuthor: any) => {
+    const authorId = embAuthor?.id;
+    const fallbackGravatar = getSafeGravatarUrl(embAuthor);
+    setAvatarLoadError(false);
+
+    if (!authorId) {
+      setAuthorAvatarUrl(fallbackGravatar);
+      return;
+    }
+
+    if (authorAvatarCache.has(authorId)) {
+      setAuthorAvatarUrl(authorAvatarCache.get(authorId) ?? fallbackGravatar);
+      return;
+    }
+
+    // Affichage immédiat du Gravatar pendant la vérification d'une éventuelle photo locale WordPress
+    setAuthorAvatarUrl(fallbackGravatar);
+
+    try {
+      const response = await api.get(`users/${authorId}`, {
+        params: { _fields: 'id,mpp_avatar,avatar_urls' },
+        timeout: 8000,
+      });
+      const userData = response.data;
+      const verifiedMpp =
+        userData?.mpp_avatar?.['300'] ||
+        userData?.mpp_avatar?.['150'] ||
+        userData?.mpp_avatar?.full ||
+        null;
+      const verifiedAvatar = verifiedMpp || getSafeGravatarUrl(userData) || fallbackGravatar;
+      authorAvatarCache.set(authorId, verifiedAvatar);
+      setAuthorAvatarUrl(verifiedAvatar);
+    } catch {
+      // En cas d'échec réseau, on conserve le Gravatar fiable déjà affiché
+    }
+  };
 
   // Fonction pour récupérer le nombre d'articles de l'auteur
   const fetchAuthorPostCount = async (authorId: number) => {
@@ -177,8 +243,11 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
       // 'article_detail'
     );
 
-    if (article._embedded?.author?.[0]?.id) {
-      fetchAuthorPostCount(article._embedded.author[0].id);
+    if (article._embedded?.author?.[0]) {
+      fetchVerifiedAuthorAvatar(article._embedded.author[0]);
+      if (article._embedded.author[0].id) {
+        fetchAuthorPostCount(article._embedded.author[0].id);
+      }
     }
 
     loadAds();
@@ -459,13 +528,20 @@ AppStore : Bientôt disponible`;
             <>
               <View style={styles.postArticleInfo}>
                 <View style={styles.authorBox}>
-                  {article._embedded.author[0].mpp_avatar?.[300] ? (
+                  {authorAvatarUrl && !avatarLoadError ? (
                     <Image
-                      source={{ uri: article._embedded.author[0].mpp_avatar[300] }}
+                      source={{ uri: authorAvatarUrl }}
                       style={styles.authorAvatar}
                       resizeMode="cover"
+                      onError={() => setAvatarLoadError(true)}
                     />
-                  ) : null}
+                  ) : (
+                    <View style={[styles.authorAvatar, styles.authorAvatarFallback]}>
+                      <Text style={styles.authorAvatarInitials}>
+                        {getAuthorInitials(article._embedded.author[0].name)}
+                      </Text>
+                    </View>
+                  )}
                   <View style={styles.authorInfo}>
                     <Text>Par </Text>
                     <Text style={styles.authorName}>
@@ -627,6 +703,16 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 5,
+  },
+  authorAvatarFallback: {
+    backgroundColor: '#F4F1EB',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  authorAvatarInitials: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: Colors.primary,
   },
   authorName: {
     fontSize: 16,
