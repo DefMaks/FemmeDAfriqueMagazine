@@ -30,6 +30,7 @@ import { AppImage } from '../components/AppImage';
 import { analyticsService } from '../services/analytics.simple';
 import { useTaxonomyMapping } from '../hooks/useTaxonomyMapping';
 import { InlineAdBanner } from '../components/InlineAdBanner';
+import { ReclamationModal } from '../components/ReclamationModal';
 import { decodeHtmlEntities } from '../utils/textUtils';
 
 const { width } = Dimensions.get('window');
@@ -79,6 +80,7 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
     return getSafeGravatarUrl(embAuthor);
   });
   const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [showReclamationModal, setShowReclamationModal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [inReadAds, setInReadAds] = useState<any[]>([]);
   const scrollViewRef = useRef<any>(null);
@@ -560,9 +562,18 @@ AppStore : Bientôt disponible`;
                   </View>
                 </View>
               </View>
-              <View style={styles.disclaimer}>
-                <Text>Vous avez des réclamations ? Veuillez les signaler ici.</Text>
-              </View>
+              <TouchableOpacity
+                style={styles.disclaimer}
+                onPress={() => setShowReclamationModal(true)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Signaler une réclamation concernant cet article"
+              >
+                <Text style={styles.disclaimerText}>
+                  Vous avez des réclamations ? Veuillez les signaler{' '}
+                  <Text style={styles.disclaimerLink}>ici</Text>.
+                </Text>
+              </TouchableOpacity>
             </>
           )}
         </View>
@@ -605,6 +616,13 @@ AppStore : Bientôt disponible`;
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      <ReclamationModal
+        visible={showReclamationModal}
+        onClose={() => setShowReclamationModal(false)}
+        articleUrl={article.link}
+        articleTitle={decodeHtmlEntities(article.title?.rendered || '')}
+      />
     </View>
   );
 };
@@ -736,13 +754,21 @@ const styles = StyleSheet.create({
   },
   disclaimer: {
     marginTop: 28,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  disclaimerText: {
     fontSize: 14,
     color: Colors.textSecondary,
     textAlign: 'center',
-    flex: 1,
-    textAlignVertical: 'center',
-    justifyContent: 'center',
-    alignItems: 'center',
+    lineHeight: 20,
+  },
+  disclaimerLink: {
+    color: Colors.primary,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
   placeholderLogo: {
     width: width * 0.23,
