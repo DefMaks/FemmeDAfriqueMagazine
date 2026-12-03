@@ -122,16 +122,20 @@ export const formatArticleTitle = (title: string): string => {
   return decodeHtmlEntities(title);
 };
 
+export const PLAYSTORE_APP_LINK = 'https://bit.ly/461FINi';
+export const APPSTORE_APP_LINK = 'https://apps.apple.com/us/app/femme-dafrique-magazine/id6742551887';
+
 /**
  * Génère le message de partage d'un article
  */
 export const getShareMessage = (title: string, link: string): string => {
   const cleanTitle = decodeHtmlEntities(title);
+  const cleanLink = (link || 'https://femmedafrique.net').replace(/https?:\/\/fam\.femmedafrique\.net/gi, 'https://femmedafrique.net');
   return `${cleanTitle}
 
-Lire sur Femme d'Afrique : ${link}
+Lire sur Femme d'Afrique : ${cleanLink}
 
 Téléchargez notre application sur
-Playstore: https://bit.ly/461FINi
-AppStore : Bientôt disponible`;
+Playstore: ${PLAYSTORE_APP_LINK}
+AppStore : ${APPSTORE_APP_LINK}`;
 };

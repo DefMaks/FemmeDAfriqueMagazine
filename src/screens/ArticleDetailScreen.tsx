@@ -31,7 +31,7 @@ import { analyticsService } from '../services/analytics.simple';
 import { useTaxonomyMapping } from '../hooks/useTaxonomyMapping';
 import { InlineAdBanner } from '../components/InlineAdBanner';
 import { ReclamationModal } from '../components/ReclamationModal';
-import { decodeHtmlEntities } from '../utils/textUtils';
+import { decodeHtmlEntities, getShareMessage } from '../utils/textUtils';
 
 const { width } = Dimensions.get('window');
 const screenWidth = Dimensions.get('window').width;
@@ -274,13 +274,7 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
   const handleShare = async () => {
     if (!article) return;
     try {
-      const shareMessage = `${decodeHtmlEntities(article.title?.rendered || '')}
-
-Lire sur Femme d'Afrique : ${article.link}
-
-Téléchargez notre application sur
-Playstore: https://bit.ly/461FINi
-AppStore : Bientôt disponible`;
+      const shareMessage = getShareMessage(article.title?.rendered || '', article.link);
 
       await Share.share({
         message: shareMessage,
