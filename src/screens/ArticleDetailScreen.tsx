@@ -25,7 +25,7 @@ import { Post } from '../models/Post';
 import { savedArticlesService } from '../services/supabaseService';
 import { readingHistoryService } from '../services/readingHistoryService';
 import { CommentsSection } from '../components/CommentsSection';
-import { getAds, api } from '../services/api';
+import { getAds, api, getArticle, getPostBySlug } from '../services/api';
 import { AppImage } from '../components/AppImage';
 import { analyticsService } from '../services/analytics.simple';
 import { useTaxonomyMapping } from '../hooks/useTaxonomyMapping';
@@ -35,6 +35,284 @@ import { decodeHtmlEntities, getShareMessage } from '../utils/textUtils';
 
 const { width } = Dimensions.get('window');
 const screenWidth = Dimensions.get('window').width;
+const ARTICLE_CONTENT_WIDTH = screenWidth - 40;
+const ARTICLE_WIDE_WIDTH = screenWidth - 16;
+const ARTICLE_SIDE_MAX_WIDTH = Math.round(ARTICLE_CONTENT_WIDTH * 0.86);
+
+const appendDomClass = (el: any, className: string) => {
+  const existing = String(el?.attribs?.class || '').trim();
+  const list = existing ? existing.split(/\s+/) : [];
+  if (!list.includes(className)) {
+    el.attribs = {
+      ...(el.attribs || {}),
+      class: existing ? `${existing} ${className}` : className,
+    };
+  }
+};
+
+const collectTagDescendants = (node: any, out: any[] = []): any[] => {
+  if (!Array.isArray(node?.children)) return out;
+  for (const child of node.children) {
+    if (child?.type === 'tag') {
+      out.push(child);
+      collectTagDescendants(child, out);
+    }
+  }
+  return out;
+};
+
+const HTML_DOM_VISITORS = {
+  onElement: (element: any) => {
+    const tagName = element?.name;
+    if (tagName !== 'figure' && tagName !== 'div') return;
+
+    const rawClass = String(element?.attribs?.class || '');
+    const classList = rawClass ? rawClass.split(/\s+/) : [];
+    const isFigureWrapper =
+      tagName === 'figure' ||
+      classList.includes('wp-block-image') ||
+      classList.includes('wp-caption');
+
+    if (!isFigureWrapper) return;
+
+    let align: 'full' | 'wide' | 'center' | 'left' | 'right' | null = null;
+    if (classList.includes('alignfull')) align = 'full';
+    else if (classList.includes('alignwide')) align = 'wide';
+    else if (classList.includes('aligncenter')) align = 'center';
+    else if (classList.includes('alignleft')) align = 'left';
+    else if (classList.includes('alignright')) align = 'right';
+
+    const descendants = collectTagDescendants(element);
+    for (const child of descendants) {
+      if (child.name === 'img') {
+        appendDomClass(child, 'fam-figure-img');
+        if (align) {
+          appendDomClass(child, `fam-img-${align}`);
+        }
+      } else if (
+        child.name === 'figcaption' ||
+        String(child?.attribs?.class || '').includes('wp-caption-text')
+      ) {
+        if (align) {
+          appendDomClass(child, `fam-cap-${align}`);
+        }
+      }
+    }
+  },
+};
+
+const HTML_DEFAULT_TEXT_PROPS = {
+  selectable: false,
+  textBreakStrategy: 'simple' as const,
+};
+
+const HTML_BASE_STYLE = {
+  fontSize: 17,
+  lineHeight: 28,
+  color: Colors.text,
+};
+
+const computeHtmlEmbeddedMaxWidth = (availableWidth: number, tagName: string) =>
+  tagName === 'img' ? screenWidth : availableWidth;
+
+const HTML_TAGS_STYLES: any = {
+  img: {
+    maxWidth: ARTICLE_CONTENT_WIDTH,
+    borderRadius: 10,
+    marginVertical: 12,
+    overflow: 'hidden',
+  },
+  figure: {
+    marginVertical: 16,
+    marginHorizontal: 0,
+    padding: 0,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  p: { marginBottom: 15, marginTop: 5, fontSize: 17, lineHeight: 28 },
+  strong: { fontWeight: '700' },
+  h1: { fontSize: 24, fontWeight: '700', marginBottom: 10, marginTop: 20 },
+  h2: { fontSize: 22, fontWeight: '700', marginBottom: 10, marginTop: 18 },
+  h3: { fontSize: 20, fontWeight: '700', marginBottom: 10, marginTop: 16 },
+  h4: { fontSize: 18, fontWeight: '700', marginBottom: 10, marginTop: 14 },
+  h5: { fontSize: 16, fontWeight: '700', marginBottom: 10 },
+  h6: { fontSize: 14, fontWeight: '700', marginBottom: 10 },
+  em: { fontStyle: 'italic' },
+  a: { color: Colors.primary, textDecorationLine: 'underline' },
+  blockquote: {
+    borderLeftWidth: 4,
+    borderLeftColor: Colors.primary,
+    paddingLeft: 16,
+    marginVertical: 16,
+    fontStyle: 'italic',
+    backgroundColor: '#f5f5f5',
+    padding: 12,
+    borderRadius: 8,
+  },
+  ul: { marginVertical: 10 },
+  ol: { marginVertical: 10 },
+  li: { marginBottom: 8 },
+  figcaption: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontStyle: 'italic',
+    color: Colors.textSecondary,
+    textAlign: 'left',
+    marginTop: 8,
+    marginBottom: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderLeftWidth: 2.5,
+    borderLeftColor: Colors.primary,
+    backgroundColor: '#F7F5F2',
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 6,
+    width: '100%',
+  },
+};
+
+const HTML_CLASSES_STYLES: any = {
+  'wp-block-image': {
+    backgroundColor: 'transparent',
+    marginVertical: 16,
+    marginHorizontal: 0,
+    width: '100%',
+  },
+  'wp-block-gallery': {
+    marginVertical: 16,
+    width: '100%',
+  },
+  'wp-caption': {
+    marginVertical: 16,
+    width: '100%',
+  },
+  aligncenter: {
+    alignSelf: 'center',
+    alignItems: 'center',
+    width: '100%',
+  },
+  alignleft: {
+    alignSelf: 'flex-start',
+    alignItems: 'flex-start',
+    maxWidth: ARTICLE_SIDE_MAX_WIDTH,
+    width: 'auto',
+  },
+  alignright: {
+    alignSelf: 'flex-end',
+    alignItems: 'flex-end',
+    maxWidth: ARTICLE_SIDE_MAX_WIDTH,
+    width: 'auto',
+  },
+  alignwide: {
+    alignSelf: 'center',
+    alignItems: 'center',
+    width: ARTICLE_WIDE_WIDTH,
+    marginHorizontal: -12,
+  },
+  alignfull: {
+    alignSelf: 'center',
+    alignItems: 'center',
+    width: screenWidth,
+    marginHorizontal: -20,
+  },
+  'fam-figure-img': {
+    marginVertical: 0,
+  },
+  'fam-img-center': {
+    alignSelf: 'center',
+    maxWidth: ARTICLE_CONTENT_WIDTH,
+  },
+  'fam-img-left': {
+    alignSelf: 'flex-start',
+    maxWidth: ARTICLE_SIDE_MAX_WIDTH,
+  },
+  'fam-img-right': {
+    alignSelf: 'flex-end',
+    maxWidth: ARTICLE_SIDE_MAX_WIDTH,
+  },
+  'fam-img-wide': {
+    alignSelf: 'center',
+    width: ARTICLE_WIDE_WIDTH,
+    maxWidth: ARTICLE_WIDE_WIDTH,
+    borderRadius: 10,
+  },
+  'fam-img-full': {
+    alignSelf: 'center',
+    width: screenWidth,
+    maxWidth: screenWidth,
+    borderRadius: 0,
+  },
+  'wp-element-caption': {
+    fontSize: 13,
+    lineHeight: 19,
+    fontStyle: 'italic',
+    color: Colors.textSecondary,
+    textAlign: 'left',
+    marginTop: 8,
+    marginBottom: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderLeftWidth: 2.5,
+    borderLeftColor: Colors.primary,
+    backgroundColor: '#F7F5F2',
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 6,
+    width: '100%',
+  },
+  'wp-caption-text': {
+    fontSize: 13,
+    lineHeight: 19,
+    fontStyle: 'italic',
+    color: Colors.textSecondary,
+    textAlign: 'left',
+    marginTop: 8,
+    marginBottom: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderLeftWidth: 2.5,
+    borderLeftColor: Colors.primary,
+    backgroundColor: '#F7F5F2',
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 6,
+    width: '100%',
+  },
+  'fam-cap-center': {
+    textAlign: 'center',
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E2DC',
+    backgroundColor: 'transparent',
+    borderTopRightRadius: 0,
+    borderBottomRightRadius: 0,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  'fam-cap-left': {
+    textAlign: 'left',
+    borderLeftWidth: 2.5,
+    borderLeftColor: Colors.primary,
+    borderRightWidth: 0,
+  },
+  'fam-cap-right': {
+    textAlign: 'right',
+    borderLeftWidth: 0,
+    borderRightWidth: 2.5,
+    borderRightColor: Colors.primary,
+    borderTopRightRadius: 0,
+    borderBottomRightRadius: 0,
+    borderTopLeftRadius: 6,
+    borderBottomLeftRadius: 6,
+  },
+  'fam-cap-wide': {
+    width: ARTICLE_WIDE_WIDTH,
+  },
+  'fam-cap-full': {
+    marginHorizontal: 16,
+    width: screenWidth - 32,
+  },
+  MsoNormal: { fontSize: 17, color: Colors.text, lineHeight: 28 },
+};
 
 const allowComments = false;
 
@@ -61,13 +339,55 @@ const getSafeGravatarUrl = (author: any): string | null => {
 };
 
 type ArticleDetailScreenProps = {
-  route?: { params?: { article?: Post } };
+  route?: { params?: { article?: Post; slug?: string; id?: number | string } };
   navigation: any;
 };
 
 const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) => {
-  // Sécurisation globale contre les params non transmis
-  const article = route?.params?.article;
+  // Supporte à la fois la navigation interne ({ article }) et les deep links ({ slug } ou { id })
+  const routeArticle = route?.params?.article;
+  const routeSlug = route?.params?.slug;
+  const routeId = route?.params?.id;
+
+  const [fetchedArticle, setFetchedArticle] = useState<Post | null>(null);
+  const [articleFetching, setArticleFetching] = useState<boolean>(
+    !routeArticle && Boolean(routeSlug || routeId)
+  );
+  const [articleFetchError, setArticleFetchError] = useState<string | null>(null);
+
+  const article = routeArticle || fetchedArticle || undefined;
+
+  const loadDeepLinkedArticle = async () => {
+    if (routeArticle || (!routeSlug && !routeId)) return;
+    setArticleFetching(true);
+    setArticleFetchError(null);
+    try {
+      let loaded: Post | null = null;
+      if (routeSlug) {
+        loaded = await getPostBySlug(routeSlug);
+      } else if (routeId !== undefined) {
+        const numericId = Number(routeId);
+        if (!Number.isNaN(numericId) && numericId > 0) {
+          loaded = await getArticle(numericId, true);
+        }
+      }
+      if (loaded) {
+        setFetchedArticle(loaded);
+      } else {
+        setArticleFetchError("Cet article est introuvable ou n'est plus disponible.");
+      }
+    } catch {
+      setArticleFetchError("Impossible de charger l'article. Vérifiez votre connexion internet.");
+    } finally {
+      setArticleFetching(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!routeArticle && (routeSlug || routeId)) {
+      loadDeepLinkedArticle();
+    }
+  }, [routeArticle, routeSlug, routeId]);
 
   const [isSaved, setIsSaved] = useState(false);
   const [authorPostCount, setAuthorPostCount] = useState<number | null>(null);
@@ -294,32 +614,98 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
     });
   };
 
+  // Extraire les termes (catégories & tags) embarqués directement dans _embedded['wp:term'] pour affichage instantané
+  const embeddedTerms: Array<{ id?: number; taxonomy?: string; slug?: string; name?: string }> =
+    Array.isArray(article?._embedded?.['wp:term'])
+      ? (article._embedded['wp:term'] as any[]).flat().filter(Boolean)
+      : [];
+
+  const resolveCategoryName = (categoryId: number): string => {
+    const embeddedMatch = embeddedTerms.find(
+      (term) => term?.taxonomy === 'category' && term?.id === categoryId && term?.name
+    );
+    if (embeddedMatch?.name) {
+      return decodeHtmlEntities(embeddedMatch.name);
+    }
+    const mapped = getCategoryName(categoryId);
+    if (mapped) {
+      return mapped;
+    }
+    const firstEmbeddedCategory = embeddedTerms.find(
+      (term) => term?.taxonomy === 'category' && term?.name
+    );
+    if (firstEmbeddedCategory?.name) {
+      return decodeHtmlEntities(firstEmbeddedCategory.name);
+    }
+    return '';
+  };
+
+  const resolveTagName = (tagId: number): string => {
+    const embeddedMatch = embeddedTerms.find(
+      (term) => term?.taxonomy === 'post_tag' && term?.id === tagId && term?.name
+    );
+    if (embeddedMatch?.name) {
+      return decodeHtmlEntities(embeddedMatch.name);
+    }
+    return getTagName(tagId);
+  };
+
   const handleCategoryPress = (categoryId: number) => {
     const categoryDetails = getCategoryDetails(categoryId);
-    if (categoryDetails) {
-      navigationHook.navigate('CategoryArticles', {
-        categoryId,
-        categoryName: categoryDetails.name,
-      });
-    }
+    const resolvedName = resolveCategoryName(categoryId) || categoryDetails?.name || 'Actualité';
+    navigationHook.navigate('CategoryArticles', {
+      categoryId,
+      categoryName: decodeHtmlEntities(resolvedName),
+    });
   };
 
   const goBack = () => {
-    navigation.goBack();
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigationHook.navigate('Main');
+    }
   };
 
   const scrollToComments = () => {
     scrollViewRef.current?.scrollToEnd({ animated: true });
   };
 
-  // Écran de repli si aucun article n'est transmis
+  // Écran de chargement pour un article ouvert par deep link (slug ou id)
+  if (articleFetching) {
+    return (
+      <View style={[styles.container, styles.emptyStateContainer]}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={[styles.emptyText, { marginTop: 14 }]}>Chargement de l'article...</Text>
+      </View>
+    );
+  }
+
+  // Écran de repli si aucun article n'est transmis ou introuvable
   if (!article) {
     return (
       <View style={[styles.container, styles.emptyStateContainer]}>
-        <Text style={styles.emptyText}>Aucun article sélectionné.</Text>
-        <TouchableOpacity style={styles.floatingButton} onPress={goBack} activeOpacity={0.7}>
-          <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
-        </TouchableOpacity>
+        <Text style={[styles.emptyText, { textAlign: 'center', paddingHorizontal: 28 }]}>
+          {articleFetchError || 'Aucun article sélectionné.'}
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 12 }}>
+          {(routeSlug || routeId) && (
+            <TouchableOpacity
+              style={styles.deepLinkActionButton}
+              onPress={loadDeepLinkedArticle}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.deepLinkActionButtonText}>Réessayer</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            style={[styles.deepLinkActionButton, { backgroundColor: Colors.text }]}
+            onPress={goBack}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.deepLinkActionButtonText}>Accueil</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -416,7 +802,7 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
               style={styles.categoryContainer}
             >
               <Text style={styles.category}>
-                {getCategoryName(article.categories[0]) || 'Actualité'}
+                {resolveCategoryName(article.categories[0]) || 'Actualité'}
               </Text>
             </TouchableOpacity>
           )}
@@ -449,72 +835,14 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
 
           {/* Contenu HTML */}
           <RenderHtml
-            contentWidth={screenWidth - 40}
+            contentWidth={ARTICLE_CONTENT_WIDTH}
+            computeEmbeddedMaxWidth={computeHtmlEmbeddedMaxWidth}
             source={{ html: article.content?.rendered || '' }}
-            defaultTextProps={{
-              selectable: false,
-              textBreakStrategy: 'simple',
-            }}
-            baseStyle={{
-              fontSize: 17,
-              lineHeight: 28,
-              color: Colors.text,
-            }}
-            tagsStyles={{
-              img: {
-                maxWidth: screenWidth - 52,
-                borderRadius: 8,
-                marginVertical: 5,
-                overflow: 'hidden',
-              },
-              figure: {
-                marginVertical: 10,
-                marginHorizontal: 5,
-                width: screenWidth - 52,
-                height: 'auto',
-              },
-              p: { marginBottom: 15, marginTop: 5, fontSize: 17, lineHeight: 28 },
-              strong: { fontWeight: '700' },
-              h1: { fontSize: 24, fontWeight: '700', marginBottom: 10, marginTop: 20 },
-              h2: { fontSize: 22, fontWeight: '700', marginBottom: 10, marginTop: 18 },
-              h3: { fontSize: 20, fontWeight: '700', marginBottom: 10, marginTop: 16 },
-              h4: { fontSize: 18, fontWeight: '700', marginBottom: 10, marginTop: 14 },
-              h5: { fontSize: 16, fontWeight: '700', marginBottom: 10 },
-              h6: { fontSize: 14, fontWeight: '700', marginBottom: 10 },
-              em: { fontStyle: 'italic' },
-              a: { color: Colors.primary, textDecorationLine: 'underline' },
-              blockquote: {
-                borderLeftWidth: 4,
-                borderLeftColor: Colors.primary,
-                paddingLeft: 16,
-                marginVertical: 16,
-                fontStyle: 'italic',
-                backgroundColor: '#f5f5f5',
-                padding: 12,
-                borderRadius: 8,
-              },
-              ul: { marginVertical: 10 },
-              ol: { marginVertical: 10 },
-              li: { marginBottom: 8 },
-              figcaption: {
-                fontSize: 14,
-                color: Colors.textSecondary,
-                textAlign: 'center',
-                marginTop: 8,
-                marginBottom: 16,
-              },
-            }}
-            classesStyles={{
-              'wp-block-image': { backgroundColor: '#f5f5f5', borderRadius: 8 },
-              MsoNormal: { fontSize: 17, color: Colors.text, lineHeight: 28 },
-              'wp-element-caption': {
-                textAlign: 'center',
-                fontSize: 13,
-                color: Colors.textSecondary,
-                marginTop: 8,
-                marginBottom: 16,
-              },
-            }}
+            domVisitors={HTML_DOM_VISITORS}
+            defaultTextProps={HTML_DEFAULT_TEXT_PROPS}
+            baseStyle={HTML_BASE_STYLE}
+            tagsStyles={HTML_TAGS_STYLES}
+            classesStyles={HTML_CLASSES_STYLES}
           />
         </View>
 
@@ -586,16 +914,16 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
           <View style={styles.keywordsSection}>
             <Text style={styles.keywordsTitle}>Mots-clés</Text>
             <View style={styles.keywordsContainer}>
-              {article.tags.map(
-                (tagId: number, index: number) =>
-                  tagId !== 184 && (
-                    <View key={index} style={styles.keywordTag}>
-                      <Text style={styles.keywordText}>
-                        {getTagName(tagId) || ''}
-                      </Text>
-                    </View>
-                  )
-              )}
+              {article.tags.map((tagId: number, index: number) => {
+                if (tagId === 184) return null;
+                const tagLabel = resolveTagName(tagId);
+                if (!tagLabel) return null;
+                return (
+                  <View key={index} style={styles.keywordTag}>
+                    <Text style={styles.keywordText}>{tagLabel}</Text>
+                  </View>
+                );
+              })}
             </View>
           </View>
         )}
@@ -634,6 +962,17 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: Colors.text,
     marginBottom: 16,
+  },
+  deepLinkActionButton: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 24,
+  },
+  deepLinkActionButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
   floatingHeader: {
     position: 'absolute',

@@ -310,6 +310,23 @@ export const getTagById = async (id: number) => {
   }
 };
 
+// Récupérer une catégorie par son ID
+export const getCategoryById = async (id: number) => {
+  const cacheKey = `category_${id}`;
+  const cached = getCached<any>(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const url = `${WORDPRESS_API_URL}categories/${id}`;
+    const response = await withRetry(() => apiRequest(url));
+    setCache(cacheKey, response, CACHE_TTL.categories);
+    return response;
+  } catch (error) {
+    console.error("Erreur récupération catégorie:", error);
+    throw error;
+  }
+};
+
 // Récupérer un média par son ID avec cache étendu et fallback
 export const getMedia = async (id: number) => {
   const cacheKey = `media_${id}`;
@@ -525,54 +542,77 @@ export const getPosts = async (page = 1, perPage = 10, category?: number, tag?: 
   }
 };
 
-// Fonction pour récupérer les catégories (avec AsyncStorage persistant)
-export const getCategories = async () => {
+// Fonction pour récupérer les catégories (avec cache mémoire + AsyncStorage avec TTL 1h)
+export const getCategories = async (forceRefresh = false) => {
   const cacheKey = 'categories_all';
-  const asyncStorageKey = '@fda_categories_persistent';
+  const asyncStorageKey = '@fda_categories_cache_v2';
 
-  // Essayer AsyncStorage d'abord (plus persistant, fonctionne en natif)
-  try {
-    const stored = await AsyncStorage.getItem(asyncStorageKey);
-    if (stored) {
-      const data = JSON.parse(stored);
-      console.log('📂 Catégories chargées depuis AsyncStorage');
-      return data;
+  if (!forceRefresh) {
+    // 1. Vérifier le cache mémoire valide
+    const cached = getCached<any[]>(cacheKey);
+    if (cached && cached.length > 0) {
+      return cached;
     }
-  } catch (error) {
-    console.log('📂 AsyncStorage non disponible, utilisation du cache');
+
+    // 2. Vérifier AsyncStorage avec validation TTL (1 heure)
+    try {
+      const stored = await AsyncStorage.getItem(asyncStorageKey);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (
+          parsed &&
+          Array.isArray(parsed.data) &&
+          parsed.data.length > 0 &&
+          typeof parsed.timestamp === 'number' &&
+          Date.now() - parsed.timestamp < CACHE_TTL.categories
+        ) {
+          setCache(cacheKey, parsed.data, CACHE_TTL.categories - (Date.now() - parsed.timestamp));
+          return parsed.data;
+        }
+      }
+    } catch {
+      // Ignorer erreur de lecture AsyncStorage et poursuivre vers l'API
+    }
   }
 
-  // Essayer le cache mémoire
-  const cached = getCached<any[]>(cacheKey);
-  if (cached) {
-    console.log('📂 Catégories chargées depuis le cache mémoire');
-    return cached;
-  }
-
-  // Récupérer depuis l'API
+  // 3. Récupérer depuis l'API
   try {
     const response = await withRetry(() => apiRequest(`${WORDPRESS_API_URL}categories?per_page=100`));
     setCache(cacheKey, response, CACHE_TTL.categories);
 
-    // Sauvegarder dans AsyncStorage pour persistance native
+    // Sauvegarder dans AsyncStorage avec horodatage
     try {
-      await AsyncStorage.setItem(asyncStorageKey, JSON.stringify(response));
-      console.log('💾 Catégories sauvegardées dans AsyncStorage');
-    } catch (error) {
-      console.log('⚠️ Impossible de sauvegarder dans AsyncStorage');
+      await AsyncStorage.setItem(
+        asyncStorageKey,
+        JSON.stringify({ data: response, timestamp: Date.now() })
+      );
+    } catch {
+      // Ignorer erreur d'écriture AsyncStorage
     }
-    
+
     return response;
   } catch (error) {
     console.error("Erreur récupération catégories:", error);
-    
-    // Essayer le cache expiré en dernier recours
+
+    // Fallback 1 : cache mémoire expiré
     const expiredCache = cache.get(cacheKey);
-    if (expiredCache) {
-      console.log('🔄 Utilisation du cache expiré comme fallback');
+    if (expiredCache?.data) {
       return expiredCache.data;
     }
-    
+
+    // Fallback 2 : AsyncStorage expiré (mode hors ligne)
+    try {
+      const stored = await AsyncStorage.getItem(asyncStorageKey);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed?.data) && parsed.data.length > 0) {
+          return parsed.data;
+        }
+      }
+    } catch {
+      // Ignorer
+    }
+
     throw error;
   }
 };
@@ -652,4 +692,40 @@ export const searchPosts = async (query: string, page = 1, perPage = 10) => {
     console.error("Erreur recherche:", error);
     throw error;
   }
+};
+
+// Récupérer un article par son slug (utilisé pour les deep links https://femmedafrique.net/<slug>)
+export const getPostBySlug = async (slug: string) => {
+  const cleanSlug = decodeURIComponent(slug).replace(/^\/+|\/+$/g, '');
+  if (!cleanSlug) return null;
+
+  const cacheKey = `post_slug_${cleanSlug}`;
+  const cached = getCached<any>(cacheKey);
+  if (cached) return cached;
+
+  const url = `${WORDPRESS_API_URL}posts?slug=${encodeURIComponent(cleanSlug)}&_embed=true`;
+  const response = await withRetry(() => apiRequest(url));
+  const post = Array.isArray(response) && response.length > 0 ? response[0] : null;
+  if (post) {
+    setCache(cacheKey, post, CACHE_TTL.posts);
+  }
+  return post;
+};
+
+// Récupérer une catégorie par son slug (utilisé pour les deep links /category/<slug>)
+export const getCategoryBySlug = async (slug: string) => {
+  const cleanSlug = decodeURIComponent(slug).replace(/^\/+|\/+$/g, '');
+  if (!cleanSlug) return null;
+
+  const cacheKey = `category_slug_${cleanSlug}`;
+  const cached = getCached<any>(cacheKey);
+  if (cached) return cached;
+
+  const url = `${WORDPRESS_API_URL}categories?slug=${encodeURIComponent(cleanSlug)}`;
+  const response = await withRetry(() => apiRequest(url));
+  const category = Array.isArray(response) && response.length > 0 ? response[0] : null;
+  if (category) {
+    setCache(cacheKey, category, CACHE_TTL.categories);
+  }
+  return category;
 };

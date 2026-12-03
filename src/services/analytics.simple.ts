@@ -186,7 +186,7 @@ class AnalyticsService {
     });
   }
 
-  async trackAuth(action: 'login_success' | 'login_failed' | 'logout' | 'signup', username?: string): Promise<void> {
+  async trackAuth(action: 'login_success' | 'login_failed' | 'logout' | 'signup' | 'password_reset', username?: string): Promise<void> {
     await this.trackEvent(`auth_${action}`, {
       action,
       username,

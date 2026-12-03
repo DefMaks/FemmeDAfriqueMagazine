@@ -11,11 +11,20 @@ export interface Post {
   _embedded?: {
     author: any;
     "wp:featuredmedia"?: Array<{ source_url: string }>;
-    "wp:term"?: Array<{
-      taxonomy: string;
-      slug: string;
-      name: string;
-    }>;
+    "wp:term"?: Array<
+      | Array<{
+          id?: number;
+          taxonomy: string;
+          slug: string;
+          name: string;
+        }>
+      | {
+          id?: number;
+          taxonomy: string;
+          slug: string;
+          name: string;
+        }
+    >;
   };
   dmks_featured_image?: {
     id: number;

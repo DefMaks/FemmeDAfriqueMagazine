@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { getCategories, getTagById, getTags } from '../services/api';
+import { getCategories, getCategoryById, getTagById, getTags } from '../services/api';
+import { decodeHtmlEntities } from '../utils/textUtils';
 
 export interface Category {
   id: number;
@@ -17,97 +18,138 @@ export interface Tag {
   count: number;
 }
 
+// Cache partagé au niveau module pour éviter tout flash d'ID lors de l'ouverture d'un article
+let sharedCategoriesCache: Category[] = [];
+let sharedTagsCache: Tag[] = [];
+const sharedFetchedCategories = new Map<number, Category>();
+const sharedFetchedTags = new Map<number, Tag>();
+const pendingCategoryFetches = new Set<number>();
+const pendingTagFetches = new Set<number>();
+
 export const useTaxonomyMapping = () => {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [tags, setTags] = useState<Tag[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [fetchedTags, setFetchedTags] = useState<Map<number, Tag>>(new Map());
+  const [categories, setCategories] = useState<Category[]>(sharedCategoriesCache);
+  const [tags, setTags] = useState<Tag[]>(sharedTagsCache);
+  const [loading, setLoading] = useState(sharedCategoriesCache.length === 0);
+  const [fetchedCategories, setFetchedCategories] = useState<Map<number, Category>>(
+    () => new Map(sharedFetchedCategories)
+  );
+  const [fetchedTags, setFetchedTags] = useState<Map<number, Tag>>(
+    () => new Map(sharedFetchedTags)
+  );
 
   useEffect(() => {
+    let isMounted = true;
+
     const loadTaxonomies = async () => {
       try {
-        setLoading(true);
-        
-        // Charger les catégories et tags en parallèle
+        if (sharedCategoriesCache.length === 0) {
+          setLoading(true);
+        }
+
         const [categoriesData, tagsData] = await Promise.all([
           getCategories(),
-          getTags()
+          getTags(),
         ]);
 
-        setCategories(categoriesData || []);
-        setTags(tagsData || []);
+        if (!isMounted) return;
+
+        const nextCategories = Array.isArray(categoriesData) ? categoriesData : [];
+        const nextTags = Array.isArray(tagsData) ? tagsData : [];
+
+        sharedCategoriesCache = nextCategories;
+        sharedTagsCache = nextTags;
+        setCategories(nextCategories);
+        setTags(nextTags);
       } catch (error) {
         console.error('Erreur chargement taxonomies:', error);
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     };
 
     loadTaxonomies();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
-  // Mapper ID de catégorie vers nom
-  const getCategoryName = (categoryId: number): string => {
-    const category = categories.find(cat => cat.id === categoryId);
-    if (category) {
-      // console.log(`Catégorie trouvée: ${categoryId} -> ${category.name}`);
-      return category.name;
+  // Récupérer une catégorie individuellement si absente de la liste initiale
+  const fetchCategoryById = async (categoryId: number) => {
+    if (pendingCategoryFetches.has(categoryId) || sharedFetchedCategories.has(categoryId)) {
+      return;
     }
-    // console.log(`Catégorie non trouvée: ${categoryId}`);
-    return `Catégorie ${categoryId}`;
+    pendingCategoryFetches.add(categoryId);
+    try {
+      const catData = await getCategoryById(categoryId);
+      if (catData && catData.id) {
+        sharedFetchedCategories.set(categoryId, catData);
+        setFetchedCategories(new Map(sharedFetchedCategories));
+      }
+    } catch (error) {
+      console.error(`Erreur récupération catégorie ${categoryId}:`, error);
+    } finally {
+      pendingCategoryFetches.delete(categoryId);
+    }
   };
 
-  // Mapper ID de tag vers nom
-  const getTagName = (tagId: number): string => {
-    // Vérifier d'abord dans les tags chargés initialement
-    const tag = tags.find(tag => tag.id === tagId);
-    if (tag) {
-      // console.log(`Tag trouvé: ${tagId} -> ${tag.name}`);
-      return tag.name;
-    }
-
-    // Vérifier dans les tags récupérés individuellement
-    const fetchedTag = fetchedTags.get(tagId);
-    if (fetchedTag) {
-      // console.log(`Tag trouvé en cache: ${tagId} -> ${fetchedTag.name}`);
-      return fetchedTag.name;
-    }
-
-    // Si le tag n'est pas trouvé, le récupérer individuellement
-    if (!fetchedTags.has(tagId)) {
-      // console.log(`Tag non trouvé: ${tagId}, fetch individuel`);
-      fetchTagById(tagId);
-    }
-
-    return `Tag ${tagId}`;
-  };
-
-  // Fonction pour récupérer un tag individuellement et le mettre en cache
+  // Récupérer un tag individuellement et le mettre en cache
   const fetchTagById = async (tagId: number) => {
+    if (pendingTagFetches.has(tagId) || sharedFetchedTags.has(tagId)) {
+      return;
+    }
+    pendingTagFetches.add(tagId);
     try {
       const tagData = await getTagById(tagId);
-      if (tagData) {
-        // console.log(`Tag récupéré individuellement: ${tagId} -> ${tagData.name}`);
-        setFetchedTags(prev => new Map(prev).set(tagId, tagData));
+      if (tagData && tagData.id) {
+        sharedFetchedTags.set(tagId, tagData);
+        setFetchedTags(new Map(sharedFetchedTags));
       }
     } catch (error) {
       console.error(`Erreur récupération tag ${tagId}:`, error);
+    } finally {
+      pendingTagFetches.delete(tagId);
     }
+  };
+
+  // Mapper ID de catégorie vers nom (sans jamais afficher d'ID brut)
+  const getCategoryName = (categoryId: number): string => {
+    const category = categories.find(cat => cat.id === categoryId) || fetchedCategories.get(categoryId);
+    if (category?.name) {
+      return decodeHtmlEntities(category.name);
+    }
+
+    if (!loading) {
+      fetchCategoryById(categoryId);
+    }
+
+    return '';
+  };
+
+  // Mapper ID de tag vers nom (sans jamais afficher d'ID brut)
+  const getTagName = (tagId: number): string => {
+    const tag = tags.find(item => item.id === tagId) || fetchedTags.get(tagId);
+    if (tag?.name) {
+      return decodeHtmlEntities(tag.name);
+    }
+
+    if (!loading) {
+      fetchTagById(tagId);
+    }
+
+    return '';
   };
 
   // Obtenir les détails complets d'une catégorie
   const getCategoryDetails = (categoryId: number): Category | null => {
-    return categories.find(cat => cat.id === categoryId) || null;
+    return categories.find(cat => cat.id === categoryId) || fetchedCategories.get(categoryId) || null;
   };
 
   // Obtenir les détails complets d'un tag
   const getTagDetails = (tagId: number): Tag | null => {
-    // Vérifier d'abord dans les tags chargés initialement
-    const tag = tags.find(tag => tag.id === tagId);
-    if (tag) return tag;
-
-    // Vérifier dans les tags récupérés individuellement
-    return fetchedTags.get(tagId) || null;
+    return tags.find(item => item.id === tagId) || fetchedTags.get(tagId) || null;
   };
 
   return {

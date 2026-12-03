@@ -1,6 +1,6 @@
 // src/navigation/RootNavigator.tsx
 import React, { useEffect } from 'react';
-import { NavigationContainer, LinkingOptions } from '@react-navigation/native';
+import { NavigationContainer, LinkingOptions, getStateFromPath } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createStackNavigator } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,9 +29,9 @@ export type RootStackParamList = {
     Main: undefined;
     AuthScreen: undefined;
     Checkout: { magazine: Magazine };
-    ArticleDetail: { article: Post };
+    ArticleDetail: { article?: Post; slug?: string; id?: number | string };
     AllArticles: undefined;
-    CategoryArticles: { categoryId: number; categoryName: string; isTag?: boolean; fromArticle?: boolean };
+    CategoryArticles: { categoryId?: number; categoryName?: string; slug?: string; isTag?: boolean; fromArticle?: boolean };
     Debug: undefined;
     Contact: undefined;
     ArticlesLus: undefined;
@@ -175,11 +175,47 @@ function MainTabs() {
     );
 }
 
+const WEB_ONLY_SLUGS = new Set([
+    'reinitialiser',
+    'dons',
+    'abonnement',
+    'mon-compte',
+    'reclamations',
+    'conditions-d-utilisation',
+    'politique-de-confidentialite',
+    'suppression-compte',
+    'a-propos',
+    'procedure-de-reclamation-des-lecteurs-et-abonnes',
+    'wp-admin',
+    'wp-login.php',
+    'wp-json',
+    'wp-content',
+    'api',
+    'feed',
+]);
+
+const KNOWN_APP_PATHS = new Set([
+    '',
+    'decouvrir',
+    'boutique',
+    'favoris',
+    'profil',
+    'articles',
+    'connexion',
+    'checkout',
+    'debug',
+    'contact',
+    'articles-lus',
+    'achats',
+]);
+
 const linking: LinkingOptions<RootStackParamList> = {
     prefixes: [
         'femmedafrique://',
         'https://femmedafrique.net',
         'http://femmedafrique.net',
+        'https://www.femmedafrique.net',
+        'http://www.femmedafrique.net',
     ],
     config: {
         screens: {
@@ -202,6 +238,55 @@ const linking: LinkingOptions<RootStackParamList> = {
             ArticlesLus: 'articles-lus',
             Achats: 'achats',
         },
+    },
+    getStateFromPath: (path, options) => {
+        const cleanPath = (path || '').split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '');
+
+        // Deep link categorie du site web : /category/<slug>
+        const categoryMatch = cleanPath.match(/^category\/([^/]+)$/);
+        if (categoryMatch && categoryMatch[1]) {
+            return {
+                routes: [
+                    { name: 'Main' },
+                    { name: 'CategoryArticles', params: { slug: decodeURIComponent(categoryMatch[1]) } },
+                ],
+            };
+        }
+
+        // Deep link article par ID : /article/<id>
+        const articleIdMatch = cleanPath.match(/^article\/(\d+)$/);
+        if (articleIdMatch && articleIdMatch[1]) {
+            return {
+                routes: [
+                    { name: 'Main' },
+                    { name: 'ArticleDetail', params: { id: Number(articleIdMatch[1]) } },
+                ],
+            };
+        }
+
+        // Routes natives connues
+        if (KNOWN_APP_PATHS.has(cleanPath) || cleanPath.startsWith('categorie/')) {
+            return getStateFromPath(cleanPath, options);
+        }
+
+        // Routes reservees au site web -> accueil de l'app
+        const firstSegment = cleanPath.split('/')[0];
+        if (WEB_ONLY_SLUGS.has(firstSegment)) {
+            return { routes: [{ name: 'Main' }] };
+        }
+
+        // Deep link article WordPress : /<slug> ou /YYYY/MM(/DD)/<slug>
+        const slugMatch = cleanPath.match(/^(?:\d{4}\/\d{2}(?:\/\d{2})?\/)?([^/]+)$/);
+        if (slugMatch && slugMatch[1]) {
+            return {
+                routes: [
+                    { name: 'Main' },
+                    { name: 'ArticleDetail', params: { slug: decodeURIComponent(slugMatch[1]) } },
+                ],
+            };
+        }
+
+        return getStateFromPath(path, options);
     },
 };
 

@@ -82,8 +82,8 @@ export class ProfileService {
     if (msg.includes('Password should be at least')) {
       return 'Le mot de passe doit comporter au moins 6 caractères.';
     }
-    if (msg.includes('rate limit')) {
-      return 'Trop de tentatives consécutives. Veuillez patienter un instant.';
+    if (msg.includes('rate limit') || msg.includes('For security purposes')) {
+      return 'Trop de tentatives consécutives. Veuillez patienter un instant avant de réessayer.';
     }
     return msg || 'Une erreur est survenue lors de l\'authentification.';
   }
@@ -280,6 +280,25 @@ export class ProfileService {
     } catch (error: any) {
       console.error('❌ Erreur login:', error);
       throw error;
+    }
+  }
+
+  /**
+   * Envoyer un lien de réinitialisation de mot de passe (Supabase Auth unifié Web & Mobile)
+   */
+  async resetPassword(email: string): Promise<void> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Veuillez saisir une adresse e-mail valide.');
+    }
+
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: 'https://www.femmedafrique.net/reinitialiser',
+    });
+
+    if (error) {
+      console.error('Erreur Supabase auth.resetPasswordForEmail:', error.message);
+      throw new Error(this.formatAuthError(error));
     }
   }
 

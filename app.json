@@ -26,7 +26,8 @@
       "supportsTablet": true,
       "googleServicesFile": "./GoogleService-Info.plist",
       "associatedDomains": [
-        "applinks:femmedafrique.net"
+        "applinks:femmedafrique.net",
+        "applinks:www.femmedafrique.net"
       ],
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Cette application n'utilise pas votre position. Certaines bibliothèques externes peuvent y faire référence, mais aucune donnée de localisation n'est collectée ni utilisée.",
@@ -52,6 +53,11 @@
             {
               "scheme": "https",
               "host": "femmedafrique.net",
+              "pathPrefix": "/"
+            },
+            {
+              "scheme": "https",
+              "host": "www.femmedafrique.net",
               "pathPrefix": "/"
             }
           ],

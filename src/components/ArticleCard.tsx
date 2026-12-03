@@ -100,7 +100,6 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
       const message = getShareMessage(article.title?.rendered || '', article.link);
       await Share.share({
         message,
-        ...(Platform.OS === 'ios' && { url: article.link }),
       });
     } catch (error) {
       console.error('Erreur partage:', error);

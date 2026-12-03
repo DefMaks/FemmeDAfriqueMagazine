@@ -16,6 +16,8 @@ import { Colors } from '../theme/colors';
 import { Ionicons } from '@expo/vector-icons';
 import {
     getCategories,
+    getCategoryById,
+    getCategoryBySlug,
     getPostsByCategory,
     getPostsByTag,
     searchPosts,
@@ -43,6 +45,7 @@ type DiscoverScreenNavigationProp = NativeStackNavigationProp<RootStackParamList
 type DiscoverScreenRouteProps = {
     categoryId?: number;
     categoryName?: string;
+    slug?: string;
     isTag?: boolean;
     showImage?: boolean;
 };
@@ -70,6 +73,7 @@ const CATEGORY_ICONS: { [key: string]: string } = {
     'Business': 'trending-up-outline',
     'Lifestyle': 'happy-outline',
     'Santé': 'fitness-outline',
+    'Digitale et Geek': 'laptop-outline',
     'Tech': 'laptop-outline',
     'Art': 'color-palette-outline',
     'Mines': 'construct-outline',
@@ -127,12 +131,45 @@ const DiscoverScreen = () => {
         } catch { }
     };
 
-    // Gérer la navigation avec paramètre de catégorie
+    // Gérer la navigation avec paramètre de catégorie (interne ou deep link /category/<slug>)
     useEffect(() => {
-        if (params?.categoryId && params?.categoryName) {
-            handleCategoryPress(params.categoryId, params.categoryName, !!params.isTag);
-        }
-    }, [params?.categoryId, params?.categoryName, params?.isTag]);
+        let cancelled = false;
+
+        const resolveRouteCategory = async () => {
+            if (params?.categoryId && params?.categoryName) {
+                handleCategoryPress(Number(params.categoryId), params.categoryName, !!params.isTag);
+                return;
+            }
+            if (params?.categoryId) {
+                try {
+                    const cat = await getCategoryById(Number(params.categoryId));
+                    if (!cancelled && cat?.id) {
+                        handleCategoryPress(cat.id, cat.name || 'Catégorie', !!params.isTag);
+                    }
+                } catch {
+                    if (!cancelled) {
+                        handleCategoryPress(Number(params.categoryId), 'Catégorie', !!params.isTag);
+                    }
+                }
+                return;
+            }
+            if (params?.slug) {
+                try {
+                    const cat = await getCategoryBySlug(params.slug);
+                    if (!cancelled && cat?.id) {
+                        handleCategoryPress(cat.id, cat.name || params.slug, false);
+                    }
+                } catch (err) {
+                    console.error('Error resolving category slug:', err);
+                }
+            }
+        };
+
+        resolveRouteCategory();
+        return () => {
+            cancelled = true;
+        };
+    }, [params?.categoryId, params?.categoryName, params?.slug, params?.isTag]);
 
     const loadInitialData = async () => {
         setLoading(true);
@@ -149,7 +186,7 @@ const DiscoverScreen = () => {
     const loadCategories = async () => {
         try {
             const data = await getCategories();
-            setCategories(data.filter((cat: any) => cat.count > 0).slice(0, 20));
+            setCategories(data.filter((cat: any) => cat.count > 0));
         } catch (err) {
             setError('Impossible de charger les catégories');
             console.error('Error loading categories:', err);
@@ -355,7 +392,15 @@ const DiscoverScreen = () => {
         return (
             <View style={styles.container}>
                 <View style={styles.header}>
-                    <TouchableOpacity onPress={() => setSelectedCategory(null)}>
+                    <TouchableOpacity
+                        onPress={() => {
+                            if ((params?.categoryId || params?.slug) && navigation.canGoBack()) {
+                                navigation.goBack();
+                            } else {
+                                setSelectedCategory(null);
+                            }
+                        }}
+                    >
                         <Ionicons name="arrow-back" size={24} color={Colors.text} />
                     </TouchableOpacity>
                     <View style={styles.categoryHeader}>
