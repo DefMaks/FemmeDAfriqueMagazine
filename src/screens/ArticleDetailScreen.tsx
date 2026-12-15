@@ -829,6 +829,7 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
             <View style={styles.inContentAd}>
               <InlineAdBanner
                 ad={inReadAds.length > 1 ? inReadAds[1] : inReadAds[0]}
+                zone="in-read"
               />
             </View>
           )}

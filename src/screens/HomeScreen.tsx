@@ -17,6 +17,7 @@ import {
     getPostsByTag,
     getPostsByCategory,
     getAdById,
+    getAdsByZoneSlug,
     clearCache,
 } from '../services/api';
 import { Colors } from '../theme/colors';
@@ -30,6 +31,7 @@ import { RootStackParamList } from '../navigation/RootNavigator';
 import { analyticsService } from '../services/analytics.simple';
 import { AppImage } from '../components/AppImage';
 import { AdBanner } from '../components/AdBanner';
+import { InlineAdBanner, AppAd } from '../components/InlineAdBanner';
 
 const { width: screenWidth } = Dimensions.get('window');
 const AD_BANNER_HEIGHT = ((screenWidth - 32) * 406) / 1300; // Ratio 1300x406
@@ -45,6 +47,8 @@ const SLIDER_TAG_ID = 184;
 const ESPACE_TENDRESSE_ID = 2483;
 const ENTREPRENEURIAT_ID = 115;
 const DIGITALE_GEEK_ID = 15311;
+const DIGITALE_GEEK_AD_ZONE_SLUG = 'digitale-et-geek';
+const DIGITALE_GEEK_AD_ZONE_ID = 20488;
 const MINES_ID = 146;
 const GASTRONOMIE_ID = 20;
 const ENFER_DES_FEMMES_ID = 2361;
@@ -63,12 +67,23 @@ const HomeScreen = () => {
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [homeBannerAd, setHomeBannerAd] = useState<any>(null);
+    const [digitaleGeekAds, setDigitaleGeekAds] = useState<AppAd[]>([]);
+    const [digitaleGeekAdIndex, setDigitaleGeekAdIndex] = useState(0);
 
     useEffect(() => {
         loadAllContent();
         loadHomeBannerAd();
+        loadDigitaleGeekAds();
         analyticsService.trackScreenView('Home');
     }, []);
+
+    useEffect(() => {
+        if (digitaleGeekAds.length < 2) return;
+        const timer = setInterval(() => {
+            setDigitaleGeekAdIndex((prev) => (prev + 1) % digitaleGeekAds.length);
+        }, 7000);
+        return () => clearInterval(timer);
+    }, [digitaleGeekAds.length]);
 
     // Charger la publicité WordPress pour la zone sous le slider
     const loadHomeBannerAd = async () => {
@@ -79,6 +94,17 @@ const HomeScreen = () => {
             }
         } catch (error) {
             console.log('Erreur chargement bannière pub:', error);
+        }
+    };
+
+    // Charger les publicités app-ad de la zone "digitale-et-geek" (ID 20488)
+    const loadDigitaleGeekAds = async () => {
+        try {
+            const ads = await getAdsByZoneSlug(DIGITALE_GEEK_AD_ZONE_SLUG, DIGITALE_GEEK_AD_ZONE_ID);
+            setDigitaleGeekAds(Array.isArray(ads) ? ads : []);
+            setDigitaleGeekAdIndex(0);
+        } catch (error) {
+            console.log('Erreur chargement pub Digitale et Geek:', error);
         }
     };
 
@@ -136,6 +162,7 @@ const HomeScreen = () => {
     const onRefresh = async () => {
         setRefreshing(true);
         clearCache('posts');
+        clearCache('ads_');
 
         try {
             const [
@@ -173,6 +200,7 @@ const HomeScreen = () => {
         }
 
         loadHomeBannerAd();
+        loadDigitaleGeekAds();
     };
 
     const handleArticlePress = useCallback((article: Post) => {
@@ -310,7 +338,15 @@ const HomeScreen = () => {
                 </View>
             )}
 
-            <AdBanner provider="supabase" zone="home" />
+            {/* Encart publicitaire app-ad (zone "digitale-et-geek" / ID 20488) juste avant Digitale et Geek */}
+            {digitaleGeekAds.length > 0 && (
+                <View style={styles.digitaleGeekAdWrapper}>
+                    <InlineAdBanner
+                        ad={digitaleGeekAds[digitaleGeekAdIndex]}
+                        zone={DIGITALE_GEEK_AD_ZONE_SLUG}
+                    />
+                </View>
+            )}
 
             {/* Digitale et Geek : Encart 1+2 (1 article principal + 2 secondaires en grille) */}
             {digitaleGeekPosts.length > 0 && (
@@ -339,6 +375,10 @@ const HomeScreen = () => {
                     )}
                 </View>
             )}
+
+
+            <AdBanner provider="supabase" zone="home" />
+
 
             {/* Mines : 2 colonnes x 3 lignes (avant Gastronomie) */}
             {minesPosts.length > 0 && (
@@ -435,6 +475,9 @@ const styles = StyleSheet.create({
         height: AD_BANNER_HEIGHT,
         borderRadius: 12,
         backgroundColor: '#f0f0f0',
+    },
+    digitaleGeekAdWrapper: {
+        marginBottom: 12,
     },
     horizontalList: {
         paddingHorizontal: 16,

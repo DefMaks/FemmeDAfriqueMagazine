@@ -288,13 +288,54 @@ export const getAds = async () => {
   }
 };
 
-// Récupérer les publicités par Zone ID
+// Vérifier si une date de fin ACF est dépassée
+const isAdExpired = (ad: any): boolean => {
+  const raw = ad?.acf?.date_fin;
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const iso = /^\d{8}$/.test(trimmed)
+    ? `${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}T23:59:59`
+    : trimmed;
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) && ts < Date.now();
+};
+
+// Récupérer les publicités par Zone ID (post_type=app-ad, taxonomie app_ad_zone)
 export const getAdsByZoneId = async (zoneId: number) => {
+  const cacheKey = `ads_zone_${zoneId}`;
+  const cached = getCached<any[]>(cacheKey);
+  if (cached) return cached;
+
   try {
     const url = `${WORDPRESS_API_URL}app-ad?app_ad_zone=${zoneId}&per_page=50&_embed=true`;
-    return await withRetry(() => apiRequest(url));
+    const response = await withRetry(() => apiRequest(url));
+    const activeAds = Array.isArray(response)
+      ? response.filter((ad: any) => !isAdExpired(ad))
+      : [];
+    setCache(cacheKey, activeAds, CACHE_TTL.ads);
+    return activeAds;
   } catch (error) {
     console.error("Erreur récupération ads by zone:", error);
+    const expiredCache = cache.get(cacheKey);
+    if (expiredCache) return expiredCache.data;
+    return [];
+  }
+};
+
+// Récupérer les publicités d'une zone par slug (avec ID de secours pour éviter un appel réseau supplémentaire)
+export const getAdsByZoneSlug = async (slug: string, fallbackZoneId?: number) => {
+  if (fallbackZoneId) {
+    return getAdsByZoneId(fallbackZoneId);
+  }
+  try {
+    const zoneUrl = `${WORDPRESS_API_URL}app_ad_zone?slug=${encodeURIComponent(slug)}`;
+    const zones = await withRetry(() => apiRequest(zoneUrl));
+    const zoneId = Array.isArray(zones) && zones[0]?.id ? Number(zones[0].id) : null;
+    if (!zoneId) return [];
+    return getAdsByZoneId(zoneId);
+  } catch (error) {
+    console.error("Erreur récupération zone pub par slug:", error);
     return [];
   }
 };
