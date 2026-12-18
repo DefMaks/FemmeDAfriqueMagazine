@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getMagazines, getMedia } from '../services/api';
+import { getMagazines } from '../services/api';
 import { Magazine } from '../models/Magazine';
 import { Colors } from '../theme/colors';
 import TrustBadge from '../components/TrustBadge';
@@ -27,9 +27,7 @@ import {
     isPaymentSuccessful,
     isPaymentFailed
 } from '../services/twigaPaie';
-// import * as FileSystem from 'expo-file-system';
-import * as FileSystem from 'expo-file-system/legacy';
-import * as Sharing from 'expo-sharing';
+import { openMagazinePdf } from '../services/magazinePdfService';
 import { AppImage } from '../components/AppImage';
 import { Ionicons } from '@expo/vector-icons';
 import { centralPaymentService, PaymentRequest } from '../services/centralPaymentService';
@@ -62,86 +60,65 @@ const ShopScreen = () => {
     const [showSecurityNotice, setShowSecurityNotice] = useState(false);
     const [paymentStatusMessage, setPaymentStatusMessage] = useState<string>('');
     const [showDownloadPopup, setShowDownloadPopup] = useState(false);
+    const [purchasedMagazineIds, setPurchasedMagazineIds] = useState<Set<string>>(new Set());
+    const [hasActiveSubscription, setHasActiveSubscription] = useState(false);
+    const [openingMagId, setOpeningMagId] = useState<number | null>(null);
 
-    // Fonction de téléchargement unique et sécurisée
+    const loadEntitlements = useCallback(async () => {
+        try {
+            const [items, profile] = await Promise.all([
+                purchaseHistoryService.getUserPurchases(),
+                profileService.getCurrentProfile(),
+            ]);
+            const owned = new Set<string>();
+            for (const item of items) {
+                const rawStatus = (item.status || '').toLowerCase();
+                const isPending = rawStatus.includes('pend') || rawStatus.includes('attente');
+                const isFailed = rawStatus.includes('fail') || rawStatus.includes('échou');
+                if (item.type === 'magazine' && item.magazineId && !isPending && !isFailed) {
+                    owned.add(String(item.magazineId));
+                }
+            }
+            const subActive = profile?.subscription?.status === 'active';
+            setPurchasedMagazineIds(owned);
+            setHasActiveSubscription(subActive);
+            return { owned, subActive, profile };
+        } catch (error) {
+            console.warn('Erreur chargement droits magazines:', error);
+            return { owned: purchasedMagazineIds, subActive: hasActiveSubscription, profile: null };
+        }
+    }, []);
+
+    // Accès au PDF : lecture intégrée sans téléchargement sur iOS ; ouverture + enregistrement dans Mes fichiers sur Android
     const downloadPdf = async (magazine = selectedMagazine) => {
         if (!magazine) return;
 
         setDownloadingPdf(true);
+        setOpeningMagId(magazine.id);
 
         try {
-            console.log(`📄 Début récupération media pour magazine N°${magazine.acf.numero}`);
-
-            // 1. Récupération de l'URL du PDF
-            const media = await getMedia(magazine.acf.pdf);
-
-            if (!media || !media.source_url) {
-                throw new Error('URL du PDF non disponible');
-            }
-
-            // S'assurer que l'URL utilise HTTPS
-            let pdfUrl = media.source_url;
-            if (pdfUrl.startsWith('http://')) {
-                pdfUrl = pdfUrl.replace('http://', 'https://');
-            }
-
-            const filename = `FAM_N${magazine.acf.numero}.pdf`;
-            const documentDir = FileSystem.documentDirectory || FileSystem.cacheDirectory || '';
-            const localUri = `${documentDir}${filename}`;
-
-            console.log(`⬇️ Téléchargement depuis : ${pdfUrl}`);
-
-            // 2. Téléchargement direct avec FileSystem
-            const downloadResult = await FileSystem.downloadAsync(pdfUrl, localUri);
-
-            console.log('📥 Résultat téléchargement :', downloadResult);
-
-            // 3. Vérification du statut
-            if (downloadResult && downloadResult.status === 200) {
-                Alert.alert(
-                    'PDF Téléchargé',
-                    `Le magazine FAM N°${magazine.acf.numero} a été téléchargé avec succès !`,
-                    [
-                        {
-                            text: 'Ouvrir le PDF',
-                            onPress: async () => {
-                                try {
-                                    await Sharing.shareAsync(localUri, {
-                                        mimeType: 'application/pdf',
-                                        dialogTitle: `FAM N°${magazine.acf.numero}`,
-                                        UTI: 'com.adobe.pdf',
-                                    });
-                                } catch (shareError) {
-                                    Alert.alert('Erreur', 'Impossible d\'ouvrir le fichier PDF.');
-                                }
-                            }
-                        },
-                        { text: 'Plus tard', style: 'cancel' }
-                    ]
-                );
-            } else {
-                throw new Error(`Statut HTTP reçu: ${downloadResult?.status || 'Inconnu'}`);
-            }
+            await openMagazinePdf({ magazine });
         } catch (error: any) {
-            console.error('❌ Erreur PDF détaillée:', error);
-
-            let errorMessage = 'Impossible de télécharger le PDF.';
-            if (error?.message?.includes('URL du PDF')) {
-                errorMessage = 'Le fichier PDF n\'est pas encore attaché à ce magazine.';
-            } else if (error?.message) {
-                errorMessage = `Erreur : ${error.message}`;
-            }
-
-            Alert.alert('Erreur de téléchargement', errorMessage);
+            console.error('Erreur PDF:', error);
+            Alert.alert(
+                Platform.OS === 'ios' ? 'Lecture impossible' : 'Erreur de téléchargement',
+                error?.message || "Impossible d'accéder au fichier PDF de ce magazine."
+            );
         } finally {
             setDownloadingPdf(false);
+            setOpeningMagId(null);
         }
     };
 
     useEffect(() => {
         fetchMagazines();
         loadDefaultPhone();
-    }, []);
+        loadEntitlements();
+        const unsubscribe = navigation.addListener('focus', () => {
+            loadEntitlements();
+        });
+        return unsubscribe;
+    }, [navigation, loadEntitlements]);
 
     const loadDefaultPhone = async () => {
         try {
@@ -172,14 +149,17 @@ const ShopScreen = () => {
     const onRefresh = useCallback(async () => {
         setRefreshing(true);
         try {
-            const data = await getMagazines(1, 10);
+            const [data] = await Promise.all([
+                getMagazines(1, 10),
+                loadEntitlements(),
+            ]);
             setMagazines(data);
         } catch (error) {
-            console.error('❌ Erreur refresh magazines:', error);
+            console.error('Erreur refresh magazines:', error);
         } finally {
             setRefreshing(false);
         }
-    }, []);
+    }, [loadEntitlements]);
 
     const totalPrice = isTest
         ? TEST_PRICE_CDF
@@ -190,24 +170,40 @@ const ShopScreen = () => {
     const handleOpenCheckout = async (mag: Magazine) => {
         if (Platform.OS === 'ios') {
             try {
-                const profile = await profileService.getCurrentProfile();
+                const { owned, subActive, profile } = await loadEntitlements();
                 const hasSession = profile !== null && !!(profile.id || profile.email);
-                if (hasSession) {
+                if (!hasSession) {
+                    Alert.alert(
+                        'Édition Numérique',
+                        'Connectez-vous avec votre compte lecteur Femme d\'Afrique pour lire vos magazines.',
+                        [
+                            { text: 'Annuler', style: 'cancel' },
+                            { text: 'Se connecter', onPress: () => navigation.navigate('AuthScreen') }
+                        ]
+                    );
+                    return;
+                }
+
+                if (subActive || owned.has(String(mag.id))) {
                     await downloadPdf(mag);
                     return;
                 }
+
+                Alert.alert(
+                    'Édition réservée',
+                    'Ce numéro n\'est pas encore associé à votre compte lecteur. Si vous l\'avez acquis sur le site, vérifiez que vous êtes connecté avec la même adresse e-mail.',
+                    [{ text: 'OK' }]
+                );
+                return;
             } catch (err) {
                 console.warn('Erreur vérification profil iOS:', err);
+                Alert.alert('Erreur', 'Impossible de vérifier votre accès pour le moment.');
+                return;
             }
+        }
 
-            Alert.alert(
-                'Édition Numérique',
-                'Connectez-vous avec votre compte lecteur Femme d\'Afrique pour accéder à vos magazines.',
-                [
-                    { text: 'Annuler', style: 'cancel' },
-                    { text: 'Se connecter', onPress: () => navigation.navigate('AuthScreen') }
-                ]
-            );
+        if (hasActiveSubscription || purchasedMagazineIds.has(String(mag.id))) {
+            await downloadPdf(mag);
             return;
         }
 
@@ -299,6 +295,11 @@ const ShopScreen = () => {
 
     const handleSuccessfulPurchase = async (mag: Magazine | null) => {
         if (!mag) return;
+        setPurchasedMagazineIds((prev) => {
+            const next = new Set(prev);
+            next.add(String(mag.id));
+            return next;
+        });
         try {
             await purchaseHistoryService.recordMagazinePurchase({
                 magazineId: mag.id.toString(),
@@ -433,11 +434,17 @@ const ShopScreen = () => {
     };
 
     const renderMagazine = ({ item }: { item: Magazine }) => {
-        const displayPrice = Platform.OS === 'ios'
-            ? 'Édition numérique'
-            : (isTest
-                ? `${TEST_PRICE_CDF} CDF`
-                : `$${(item.acf.prix_mag + item.acf.tva).toFixed(2)} TTC`);
+        const isUnlocked = hasActiveSubscription || purchasedMagazineIds.has(String(item.id));
+        const isOpening = openingMagId === item.id;
+        const displayPrice = isOpening
+            ? (Platform.OS === 'ios' ? 'Ouverture...' : 'Préparation du PDF...')
+            : Platform.OS === 'ios'
+                ? (isUnlocked ? 'Lire le numéro' : 'Édition numérique')
+                : isUnlocked
+                    ? 'Acquis • Ouvrir le PDF'
+                    : (isTest
+                        ? `${TEST_PRICE_CDF} CDF`
+                        : `$${(item.acf.prix_mag + item.acf.tva).toFixed(2)} TTC`);
 
         return (
             <TouchableOpacity
@@ -675,7 +682,7 @@ const ShopScreen = () => {
                                 >
                                     <Ionicons name="download-outline" size={20} color="#FFF" />
                                     <Text style={styles.downloadButtonText}>
-                                        {downloadingPdf ? 'Téléchargement...' : 'Télécharger le PDF'}
+                                        {downloadingPdf ? 'Préparation du PDF...' : 'Ouvrir / Enregistrer le PDF'}
                                     </Text>
                                 </TouchableOpacity>
 
@@ -717,7 +724,7 @@ const ShopScreen = () => {
                         >
                             <Ionicons name="download-outline" size={22} color="#FFF" />
                             <Text style={styles.downloadPopupButtonText}>
-                                {downloadingPdf ? 'Téléchargement...' : 'Télécharger le PDF'}
+                                {downloadingPdf ? 'Préparation du PDF...' : 'Ouvrir / Enregistrer le PDF'}
                             </Text>
                         </TouchableOpacity>
                         <TouchableOpacity

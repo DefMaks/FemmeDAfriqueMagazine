@@ -58,11 +58,24 @@ export const purchaseHistoryService = {
 
         if (!payErr && payments) {
           for (const p of payments) {
-            const planLabel = p.plan === 'yearly' ? 'Abonnement Annuel FAM' : 'Abonnement Mensuel FAM';
+            const isDonation = p.plan === 'donation';
+            const isMagazine = p.plan === 'magazine';
+            const itemType: PurchaseItem['type'] = isDonation
+              ? 'donation'
+              : isMagazine
+                ? 'magazine'
+                : 'subscription';
+            const itemTitle = isDonation
+              ? 'Don de soutien FAM'
+              : isMagazine
+                ? 'Magazine FAM'
+                : p.plan === 'yearly'
+                  ? 'Abonnement Annuel FAM'
+                  : 'Abonnement Mensuel FAM';
             purchases.push({
               id: p.id,
-              type: 'subscription',
-              title: planLabel,
+              type: itemType,
+              title: itemTitle,
               amount: Number(p.amount) || 0,
               currency: p.currency || 'USD',
               status: p.status === 'success' ? 'confirmé' : p.status,

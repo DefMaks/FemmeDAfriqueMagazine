@@ -8,11 +8,14 @@ import {
   TouchableOpacity,
   RefreshControl,
   Platform,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../theme/colors';
 import { purchaseHistoryService, PurchaseItem } from '../services/purchaseHistoryService';
 import { profileService, UserSubscription } from '../services/profileService';
+import { openMagazinePdf } from '../services/magazinePdfService';
 import { AchatsSkeleton } from '../components/PageSkeletons';
 import { decodeHtmlEntities } from '../utils/textUtils';
 
@@ -21,6 +24,7 @@ const AchatsScreen = ({ navigation }: any) => {
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [openingId, setOpeningId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -131,41 +135,104 @@ const AchatsScreen = ({ navigation }: any) => {
     );
   };
 
+  const handleOpenMagazine = async (item: PurchaseItem) => {
+    if (openingId) return;
+    setOpeningId(item.id);
+    try {
+      await openMagazinePdf({
+        magazineId: item.magazineId,
+        magazineTitle: item.title,
+      });
+    } catch (error: any) {
+      Alert.alert(
+        Platform.OS === 'ios' ? 'Lecture impossible' : 'Accès au PDF',
+        error?.message || "Impossible d'ouvrir ce magazine pour le moment."
+      );
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
   const renderItem = ({ item }: { item: PurchaseItem }) => {
     const isMagazine = item.type === 'magazine';
     const rawStatus = (item.status || '').toLowerCase();
     const isPending = rawStatus.includes('pend') || rawStatus.includes('attente');
     const isFailed = rawStatus.includes('fail') || rawStatus.includes('échou');
+    const canOpenPdf = isMagazine && !isPending && !isFailed && (!!item.magazineId || /N°\s*\d+/i.test(item.title));
+    const isOpening = openingId === item.id;
 
     const statusLabel = isPending ? 'En attente' : isFailed ? 'Échoué' : 'Confirmé';
     const pillBg = isPending ? '#FEF3C7' : isFailed ? '#FEE2E2' : '#DCFCE7';
     const pillColor = isPending ? '#B45309' : isFailed ? '#B91C1C' : '#15803D';
 
-    return (
-      <View style={styles.card}>
-        <View style={[styles.cardIconContainer, isMagazine ? styles.magIconBg : styles.subIconBg]}>
-          <Ionicons
-            name={isMagazine ? 'book-outline' : 'ribbon-outline'}
-            size={20}
-            color={isMagazine ? Colors.primary : '#D97706'}
-          />
-        </View>
+    const cardContent = (
+      <>
+        <View style={styles.cardTopRow}>
+          <View style={[styles.cardIconContainer, isMagazine ? styles.magIconBg : styles.subIconBg]}>
+            <Ionicons
+              name={isMagazine ? 'book-outline' : 'ribbon-outline'}
+              size={20}
+              color={isMagazine ? Colors.primary : '#D97706'}
+            />
+          </View>
 
-        <View style={styles.cardContent}>
-          <Text style={styles.itemTitle}>{decodeHtmlEntities(item.title)}</Text>
-          <Text style={styles.itemDate}>{formatDate(item.purchaseDate)}</Text>
-        </View>
+          <View style={styles.cardContent}>
+            <Text style={styles.itemTitle}>{decodeHtmlEntities(item.title)}</Text>
+            <Text style={styles.itemDate}>{formatDate(item.purchaseDate)}</Text>
+          </View>
 
-        <View style={styles.cardRight}>
-          <Text style={styles.itemPrice}>
-            {item.amount > 0 ? `${item.amount} ${item.currency}` : 'Inclus'}
-          </Text>
-          <View style={[styles.statusPill, { backgroundColor: pillBg }]}>
-            <Text style={[styles.statusText, { color: pillColor }]}>{statusLabel}</Text>
+          <View style={styles.cardRight}>
+            <Text style={styles.itemPrice}>
+              {item.amount > 0 ? `${item.amount} ${item.currency}` : 'Inclus'}
+            </Text>
+            <View style={[styles.statusPill, { backgroundColor: pillBg }]}>
+              <Text style={[styles.statusText, { color: pillColor }]}>{statusLabel}</Text>
+            </View>
           </View>
         </View>
-      </View>
+
+        {canOpenPdf && (
+          <View style={styles.pdfActionRow}>
+            <View style={styles.pdfActionLeft}>
+              <Ionicons
+                name={Platform.OS === 'ios' ? 'book-outline' : 'download-outline'}
+                size={16}
+                color={Colors.primary}
+              />
+              <Text style={styles.pdfActionText}>
+                {isOpening
+                  ? Platform.OS === 'ios'
+                    ? 'Ouverture...'
+                    : 'Préparation du PDF...'
+                  : Platform.OS === 'ios'
+                    ? 'Lire le magazine'
+                    : 'Ouvrir ou enregistrer le PDF'}
+              </Text>
+            </View>
+            {isOpening ? (
+              <ActivityIndicator size="small" color={Colors.primary} />
+            ) : (
+              <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
+            )}
+          </View>
+        )}
+      </>
     );
+
+    if (canOpenPdf) {
+      return (
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.8}
+          disabled={openingId !== null}
+          onPress={() => handleOpenMagazine(item)}
+        >
+          {cardContent}
+        </TouchableOpacity>
+      );
+    }
+
+    return <View style={styles.card}>{cardContent}</View>;
   };
 
   return (
@@ -401,14 +468,35 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: Colors.backgroundLight,
     borderRadius: 12,
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  pdfActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+  },
+  pdfActionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pdfActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.primary,
   },
   cardIconContainer: {
     width: 42,
