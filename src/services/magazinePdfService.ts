@@ -1,5 +1,5 @@
 // src/services/magazinePdfService.ts
-import { Alert, Platform } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as WebBrowser from 'expo-web-browser';
@@ -23,6 +23,21 @@ const extractIssueNumber = (title?: string): number | null => {
   if (!title) return null;
   const match = title.match(/(?:N°|No\.?|#)\s*(\d+)/i);
   return match ? Number(match[1]) : null;
+};
+
+const fetchExpectedPdfSize = async (pdfUrl: string): Promise<number | null> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(pdfUrl, { method: 'HEAD', signal: controller.signal });
+    const raw = res.headers.get('content-length');
+    const size = raw ? Number(raw) : NaN;
+    return Number.isFinite(size) && size > 0 ? size : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 };
 
 export const resolveMagazinePdf = async ({
@@ -82,41 +97,59 @@ export const resolveMagazinePdf = async ({
   return { pdfUrl, filename, label };
 };
 
-const savePdfToAndroidFiles = async (
-  localUri: string,
-  filename: string,
-  label: string
-): Promise<void> => {
-  const permissions =
-    await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-  if (!permissions.granted) {
-    return;
+const downloadVerifiedLocalPdf = async (
+  pdfUrl: string,
+  filename: string
+): Promise<string> => {
+  const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory || '';
+  const localUri = `${baseDir}${filename}`;
+  const expectedSize = await fetchExpectedPdfSize(pdfUrl);
+
+  const existingInfo = await FileSystem.getInfoAsync(localUri);
+  if (existingInfo.exists) {
+    const localSize = typeof existingInfo.size === 'number' ? existingInfo.size : 0;
+    const isComplete =
+      expectedSize !== null ? localSize === expectedSize : localSize > 50_000;
+
+    if (isComplete) {
+      return localUri;
+    }
+
+    // Supprimer tout fichier tronqué ou corrompu issu d'un téléchargement interrompu
+    await FileSystem.deleteAsync(localUri, { idempotent: true });
   }
 
-  const baseName = filename.replace(/\.pdf$/i, '');
-  const base64Content = await FileSystem.readAsStringAsync(localUri, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
+  const downloadResult = await FileSystem.downloadAsync(pdfUrl, localUri);
+  if (!downloadResult || downloadResult.status !== 200) {
+    await FileSystem.deleteAsync(localUri, { idempotent: true });
+    throw new Error(
+      `Téléchargement impossible (statut HTTP ${downloadResult?.status || 'inconnu'}).`
+    );
+  }
 
-  const destUri = await FileSystem.StorageAccessFramework.createFileAsync(
-    permissions.directoryUri,
-    baseName,
-    'application/pdf'
-  );
+  const downloadedInfo = await FileSystem.getInfoAsync(localUri);
+  const downloadedSize =
+    downloadedInfo.exists && typeof downloadedInfo.size === 'number'
+      ? downloadedInfo.size
+      : 0;
 
-  await FileSystem.writeAsStringAsync(destUri, base64Content, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
+  if (
+    downloadedSize === 0 ||
+    (expectedSize !== null && downloadedSize < expectedSize)
+  ) {
+    await FileSystem.deleteAsync(localUri, { idempotent: true });
+    throw new Error(
+      'Le téléchargement a été interrompu avant la fin. Utilisez « Télécharger dans Mes fichiers » pour un téléchargement stable en arrière-plan.'
+    );
+  }
 
-  Alert.alert(
-    'PDF enregistré',
-    `${label} a été enregistré dans le dossier sélectionné (${filename}).`
-  );
+  return localUri;
 };
 
 /**
  * iOS : lecture uniquement en mode navigateur intégré (aucun téléchargement sur l'appareil).
- * Android : téléchargement local + choix d'ouvrir ou d'enregistrer dans Mes fichiers / Téléchargements.
+ * Android : choix direct entre le gestionnaire de téléchargements natif (Mes fichiers / Téléchargements)
+ * ou l'ouverture dans un lecteur PDF après vérification stricte de la taille du fichier.
  */
 export const openMagazinePdf = async (
   params: OpenMagazinePdfParams
@@ -132,55 +165,52 @@ export const openMagazinePdf = async (
     return;
   }
 
-  const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory || '';
-  const localUri = `${baseDir}${filename}`;
-
-  const existingInfo = await FileSystem.getInfoAsync(localUri);
-  const alreadyCached =
-    existingInfo.exists &&
-    typeof existingInfo.size === 'number' &&
-    existingInfo.size > 0;
-
-  if (!alreadyCached) {
-    const downloadResult = await FileSystem.downloadAsync(pdfUrl, localUri);
-    if (!downloadResult || downloadResult.status !== 200) {
-      throw new Error(
-        `Téléchargement impossible (statut HTTP ${downloadResult?.status || 'inconnu'}).`
-      );
-    }
-  }
-
-  Alert.alert(
-    label,
-    'Votre magazine PDF est prêt. Que souhaitez-vous faire ?',
-    [
-      {
-        text: 'Ouvrir le PDF',
-        onPress: async () => {
-          try {
-            await Sharing.shareAsync(localUri, {
-              mimeType: 'application/pdf',
-              dialogTitle: label,
-            });
-          } catch {
-            Alert.alert('Erreur', "Impossible d'ouvrir le fichier PDF.");
-          }
+  await new Promise<void>((resolve) => {
+    Alert.alert(
+      label,
+      'Choisissez comment accéder à votre magazine PDF :',
+      [
+        {
+          text: 'Télécharger dans Mes fichiers',
+          onPress: async () => {
+            try {
+              await Linking.openURL(pdfUrl);
+            } catch {
+              Alert.alert(
+                'Erreur',
+                "Impossible d'ouvrir le téléchargement dans le navigateur."
+              );
+            } finally {
+              resolve();
+            }
+          },
         },
-      },
-      {
-        text: 'Enregistrer dans Mes fichiers',
-        onPress: async () => {
-          try {
-            await savePdfToAndroidFiles(localUri, filename, label);
-          } catch {
-            Alert.alert(
-              'Erreur',
-              "Impossible d'enregistrer le fichier dans le dossier choisi."
-            );
-          }
+        {
+          text: 'Ouvrir dans un lecteur PDF',
+          onPress: async () => {
+            try {
+              const localUri = await downloadVerifiedLocalPdf(pdfUrl, filename);
+              await Sharing.shareAsync(localUri, {
+                mimeType: 'application/pdf',
+                dialogTitle: label,
+              });
+            } catch (err: any) {
+              Alert.alert(
+                'Téléchargement incomplet',
+                err?.message || "Impossible d'ouvrir le fichier PDF."
+              );
+            } finally {
+              resolve();
+            }
+          },
         },
-      },
-      { text: 'Fermer', style: 'cancel' },
-    ]
-  );
+        {
+          text: 'Fermer',
+          style: 'cancel',
+          onPress: () => resolve(),
+        },
+      ],
+      { cancelable: true, onDismiss: () => resolve() }
+    );
+  });
 };
