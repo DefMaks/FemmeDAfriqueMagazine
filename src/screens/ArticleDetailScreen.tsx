@@ -24,6 +24,7 @@ import { Colors } from '../theme/colors';
 import { Post } from '../models/Post';
 import { savedArticlesService } from '../services/supabaseService';
 import { readingHistoryService } from '../services/readingHistoryService';
+import { profileService } from '../services/profileService';
 import { CommentsSection } from '../components/CommentsSection';
 import { getAds, api, getArticle, getPostBySlug } from '../services/api';
 import { AppImage } from '../components/AppImage';
@@ -32,6 +33,7 @@ import { useTaxonomyMapping } from '../hooks/useTaxonomyMapping';
 import { InlineAdBanner } from '../components/InlineAdBanner';
 import { ReclamationModal } from '../components/ReclamationModal';
 import { decodeHtmlEntities, getShareMessage } from '../utils/textUtils';
+import { isPremiumArticle, truncateArticleHtml, PREMIUM_TAG_ID } from '../utils/premiumUtils';
 
 const { width } = Dimensions.get('window');
 const screenWidth = Dimensions.get('window').width;
@@ -403,8 +405,50 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
   const [showReclamationModal, setShowReclamationModal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [inReadAds, setInReadAds] = useState<any[]>([]);
+  const [hasSubscriptionAccess, setHasSubscriptionAccess] = useState(false);
+  const [isSignedIn, setIsSignedIn] = useState(false);
+  const [checkingAccess, setCheckingAccess] = useState(false);
   const scrollViewRef = useRef<any>(null);
   const navigationHook = useNavigation<StackNavigationProp<RootStackParamList>>();
+
+  const isPremium = isPremiumArticle(article);
+
+  useEffect(() => {
+    let active = true;
+    const checkSubscriptionAccess = async () => {
+      if (!isPremium) {
+        if (active) {
+          setHasSubscriptionAccess(true);
+          setCheckingAccess(false);
+        }
+        return;
+      }
+
+      if (active) setCheckingAccess(true);
+      try {
+        const profile = await profileService.getCurrentProfile();
+        if (!active) return;
+        const signedIn = Boolean(profile && (profile.id || profile.email));
+        const subActive = profile?.subscription?.status === 'active';
+        setIsSignedIn(signedIn);
+        setHasSubscriptionAccess(subActive);
+      } catch {
+        if (active) {
+          setIsSignedIn(false);
+          setHasSubscriptionAccess(false);
+        }
+      } finally {
+        if (active) setCheckingAccess(false);
+      }
+    };
+
+    checkSubscriptionAccess();
+    const unsubscribe = navigation.addListener('focus', checkSubscriptionAccess);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isPremium, article?.id, navigation]);
 
   // Hook pour mapper les IDs de catégories et tags vers les noms
   const {
@@ -714,6 +758,10 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
     article.dmks_featured_image?.src ||
     article._embedded?.['wp:featuredmedia']?.[0]?.source_url
   );
+  const isLocked = isPremium && !hasSubscriptionAccess;
+  const articleHtml = isLocked
+    ? truncateArticleHtml(article.content?.rendered || '', 2)
+    : article.content?.rendered || '';
 
   return (
     <View style={styles.container}>
@@ -795,17 +843,25 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
         </View>
 
         <View style={styles.content}>
-          {/* Catégorie */}
-          {article.categories && article.categories.length > 0 && (
-            <TouchableOpacity
-              onPress={() => handleCategoryPress(article.categories![0])}
-              style={styles.categoryContainer}
-            >
-              <Text style={styles.category}>
-                {resolveCategoryName(article.categories[0]) || 'Actualité'}
-              </Text>
-            </TouchableOpacity>
-          )}
+          {/* Badge Abonnés + Catégorie */}
+          <View style={styles.categoryRow}>
+            {isPremium && (
+              <View style={styles.premiumBadge}>
+                <Ionicons name="lock-closed" size={11} color="#FFFFFF" />
+                <Text style={styles.premiumBadgeText}>ABONNÉS</Text>
+              </View>
+            )}
+            {article.categories && article.categories.length > 0 && (
+              <TouchableOpacity
+                onPress={() => handleCategoryPress(article.categories![0])}
+                style={styles.categoryContainer}
+              >
+                <Text style={styles.category}>
+                  {resolveCategoryName(article.categories[0]) || 'Actualité'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
 
           <Text
             style={styles.title}
@@ -824,8 +880,8 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
 
           <View style={styles.divider} />
 
-          {/* Pub avant le contenu */}
-          {inReadAds.length > 0 && (
+          {/* Pub avant le contenu (masquée tant que verrouillé) */}
+          {!isLocked && inReadAds.length > 0 && (
             <View style={styles.inContentAd}>
               <InlineAdBanner
                 ad={inReadAds.length > 1 ? inReadAds[1] : inReadAds[0]}
@@ -838,16 +894,69 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
           <RenderHtml
             contentWidth={ARTICLE_CONTENT_WIDTH}
             computeEmbeddedMaxWidth={computeHtmlEmbeddedMaxWidth}
-            source={{ html: article.content?.rendered || '' }}
+            source={{ html: articleHtml }}
             domVisitors={HTML_DOM_VISITORS}
             defaultTextProps={HTML_DEFAULT_TEXT_PROPS}
             baseStyle={HTML_BASE_STYLE}
             tagsStyles={HTML_TAGS_STYLES}
             classesStyles={HTML_CLASSES_STYLES}
           />
+
+          {/* Mur payant (Android : S'abonner + Se connecter ; iOS : Mode Reader sans prix ni lien d'achat) */}
+          {isLocked && (
+            <View style={styles.paywallCard}>
+              <View style={styles.paywallIconCircle}>
+                <Ionicons name="lock-closed" size={24} color={Colors.primary} />
+              </View>
+              <Text style={styles.paywallTitle}>Cet article est réservé aux abonnés</Text>
+              {checkingAccess ? (
+                <ActivityIndicator size="small" color={Colors.primary} style={{ marginTop: 12 }} />
+              ) : Platform.OS === 'ios' ? (
+                <>
+                  <Text style={styles.paywallDescription}>
+                    {isSignedIn
+                      ? "Votre compte ne dispose pas encore d'un abonnement actif. Si vous êtes abonné, vérifiez que vous êtes connecté avec la même adresse e-mail."
+                      : "Connectez-vous avec votre compte abonné Femme d'Afrique pour lire l'intégralité de cet article."}
+                  </Text>
+                  {!isSignedIn && (
+                    <TouchableOpacity
+                      style={styles.paywallPrimaryBtn}
+                      activeOpacity={0.85}
+                      onPress={() => navigationHook.navigate('AuthScreen' as any)}
+                    >
+                      <Text style={styles.paywallPrimaryBtnText}>Se connecter</Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Text style={styles.paywallDescription}>
+                    Soutenez une presse africaine indépendante et accédez à l'intégralité de nos articles Espace Tendresse, enquêtes et grands entretiens.
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.paywallPrimaryBtn}
+                    activeOpacity={0.85}
+                    onPress={() => navigationHook.navigate('Abonnement' as any)}
+                  >
+                    <Text style={styles.paywallPrimaryBtnText}>S'abonner</Text>
+                  </TouchableOpacity>
+                  {!isSignedIn && (
+                    <TouchableOpacity
+                      style={styles.paywallSecondaryBtn}
+                      activeOpacity={0.8}
+                      onPress={() => navigationHook.navigate('AuthScreen' as any)}
+                    >
+                      <Text style={styles.paywallSecondaryBtnText}>J'ai déjà un compte</Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              )}
+            </View>
+          )}
         </View>
 
         {/* Bloc Informations Auteur */}
+        {!isLocked && (
         <View>
           {article._embedded?.author?.[0] && (
             <>
@@ -900,9 +1009,10 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
             </>
           )}
         </View>
+        )}
 
         {/* Pub après le contenu */}
-        {inReadAds.length > 0 && (
+        {!isLocked && inReadAds.length > 0 && (
           <View style={styles.afterContentAd}>
             <InlineAdBanner
               ad={inReadAds.length > 1 ? inReadAds[1] : inReadAds[0]}
@@ -911,14 +1021,14 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
         )}
 
         {/* Mots-clés */}
-        {article.tags && article.tags.length > 0 && (
+        {!isLocked && article.tags && article.tags.length > 0 && (
           <View style={styles.keywordsSection}>
             <Text style={styles.keywordsTitle}>Mots-clés</Text>
             <View style={styles.keywordsContainer}>
               {article.tags.map((tagId: number, index: number) => {
-                if (tagId === 184) return null;
+                if (tagId === 184 || tagId === PREMIUM_TAG_ID) return null;
                 const tagLabel = resolveTagName(tagId);
-                if (!tagLabel) return null;
+                if (!tagLabel || tagLabel.toLowerCase() === 'premium') return null;
                 return (
                   <View key={index} style={styles.keywordTag}>
                     <Text style={styles.keywordText}>{tagLabel}</Text>
@@ -930,7 +1040,7 @@ const ArticleDetailScreen = ({ route, navigation }: ArticleDetailScreenProps) =>
         )}
 
         {/* Section Commentaires */}
-        {allowComments && (
+        {!isLocked && allowComments && (
           <View style={styles.commentsSection}>
             <Text style={styles.commentsTitle}>Commentaires</Text>
             <CommentsSection postId={article.id} />
@@ -1162,17 +1272,99 @@ const styles = StyleSheet.create({
     marginHorizontal: 20,
     marginVertical: 20,
   },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 8,
+  },
+  premiumBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  premiumBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
   category: {
     fontSize: 14,
     fontWeight: '600',
     color: Colors.primary,
     textTransform: 'uppercase',
-    marginBottom: 8,
     letterSpacing: 0.5,
   },
   categoryContainer: {
     alignSelf: 'flex-start',
-    marginBottom: 8,
+  },
+  paywallCard: {
+    marginTop: 20,
+    marginBottom: 16,
+    padding: 24,
+    borderRadius: 16,
+    backgroundColor: Colors.primary + '0D',
+    borderWidth: 1,
+    borderColor: Colors.primary + '35',
+    alignItems: 'center',
+  },
+  paywallIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.primary + '1A',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  paywallTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.text,
+    textAlign: 'center',
+    marginBottom: 10,
+  },
+  paywallDescription: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 21,
+    marginBottom: 20,
+  },
+  paywallPrimaryBtn: {
+    backgroundColor: Colors.primary,
+    paddingVertical: 13,
+    paddingHorizontal: 28,
+    borderRadius: 999,
+    width: '100%',
+    alignItems: 'center',
+  },
+  paywallPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  paywallSecondaryBtn: {
+    marginTop: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 24,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    width: '100%',
+    alignItems: 'center',
+    backgroundColor: Colors.backgroundLight,
+  },
+  paywallSecondaryBtnText: {
+    color: Colors.text,
+    fontSize: 14,
+    fontWeight: '600',
   },
   keywordsSection: {
     paddingHorizontal: 20,

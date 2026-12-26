@@ -5,6 +5,7 @@ import { Colors } from '../theme/colors';
 import { Post } from '../models/Post';
 import { savedArticlesService } from '../services/supabaseService';
 import { decodeHtmlEntities, getShareMessage } from '../utils/textUtils';
+import { isPremiumArticle } from '../utils/premiumUtils';
 import { AppImage } from './AppImage';
 
 const { width: screenWidth } = Dimensions.get('window');
@@ -77,6 +78,17 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
   };
 
   const imageUrl = getImageUrl();
+  const isPremium = isPremiumArticle(article);
+
+  const renderPremiumBadge = (overlay = false) => {
+    if (!isPremium) return null;
+    return (
+      <View style={[styles.premiumBadge, overlay && styles.premiumBadgeOverlay]}>
+        <Ionicons name="lock-closed" size={10} color="#FFFFFF" />
+        <Text style={styles.premiumBadgeText}>ABONNÉS</Text>
+      </View>
+    );
+  };
 
   const toggleSave = async () => {
     if (isLoading) return;
@@ -119,6 +131,7 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
               borderRadius={14}
               fallbackIcon="newspaper-outline"
             />
+            {renderPremiumBadge(true)}
             {showActions && (
               <View style={styles.actionsOverlay}>
                 <TouchableOpacity style={styles.actionBtn} onPress={handleShare}>
@@ -161,9 +174,11 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
               borderRadius={12}
               fallbackIcon="newspaper-outline"
             />
+            {renderPremiumBadge(true)}
           </View>
         )}
         <View style={[styles.gridContent, !showImage && { paddingTop: 12 }]}>
+          {!showImage && renderPremiumBadge(false)}
           <Text style={[styles.gridTitle, titleStyle]} numberOfLines={titleNumberOfLines ?? (!showImage ? 3 : 2)}>
             {formatTitle(article.title?.rendered || '')}
           </Text>
@@ -182,6 +197,7 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
       <TouchableOpacity style={[styles.horizontalCard, styles.compactCard]} activeOpacity={0.8} onPress={onPress}>
         <View style={styles.compactContent}>
           <View style={[styles.textContainer, !showImage && { flex: 1, paddingRight: 0 }]}>
+            {renderPremiumBadge(false)}
             <Text style={[styles.compactTitle, titleStyle]} numberOfLines={titleNumberOfLines ?? (!showImage ? 3 : 2)}>
               {formatTitle(article.title?.rendered || '')}
             </Text>
@@ -237,6 +253,7 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
               borderRadius={12}
               fallbackIcon="newspaper-outline"
             />
+            {renderPremiumBadge(true)}
             {showActions && (
               <View style={styles.actionsOverlay}>
                 <TouchableOpacity style={styles.actionBtn} onPress={handleShare}>
@@ -254,6 +271,7 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
           </View>
         )}
         <View style={[styles.verticalContent, !showImage && styles.textOnlyVerticalContent]}>
+          {!showImage && renderPremiumBadge(false)}
           <Text
             style={[
               styles.verticalTitle,
@@ -294,6 +312,7 @@ const ArticleCardComponent: React.FC<ArticleCardProps> = ({
     <TouchableOpacity style={styles.horizontalCard} activeOpacity={0.8} onPress={onPress}>
       <View style={styles.horizontalContent}>
         <View style={[styles.textContainer, !showImage && { flex: 1, paddingRight: 0 }]}>
+          {renderPremiumBadge(false)}
           <Text style={[styles.horizontalTitle, titleStyle]} numberOfLines={titleNumberOfLines ?? 3}>
             {formatTitle(article.title?.rendered || '')}
           </Text>
@@ -614,5 +633,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.textLight,
     marginLeft: 4,
+  },
+  premiumBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginBottom: 6,
+  },
+  premiumBadgeOverlay: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    marginBottom: 0,
+    zIndex: 2,
+  },
+  premiumBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
 });
