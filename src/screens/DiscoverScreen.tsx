@@ -56,6 +56,7 @@ export type FeaturedCategoryConfig = {
 };
 
 const FEATURED_CATEGORIES: Record<string, FeaturedCategoryConfig> = {
+    'Digitale et Geek': { id: 15311, showImage: true },
     'Communiqués': { id: 3038, showImage: true },
     'Espace Tendresse': { id: 2483, showImage: true },
     'Gastronomie': { id: 20, showImage: true },
