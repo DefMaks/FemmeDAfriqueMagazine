@@ -311,7 +311,17 @@ export const getAdsByZoneId = async (zoneId: number) => {
     const url = `${WORDPRESS_API_URL}app-ad?app_ad_zone=${zoneId}&per_page=50&_embed=true`;
     const response = await withRetry(() => apiRequest(url));
     const activeAds = Array.isArray(response)
-      ? response.filter((ad: any) => !isAdExpired(ad))
+      ? response
+          .filter((ad: any) => !isAdExpired(ad))
+          .sort((a: any, b: any) => {
+            const orderA = Number(a?.menu_order) || 0;
+            const orderB = Number(b?.menu_order) || 0;
+            if (orderA !== orderB) return orderA - orderB;
+            const timeA = a?.date ? Date.parse(a.date) : 0;
+            const timeB = b?.date ? Date.parse(b.date) : 0;
+            if (timeA !== timeB) return timeB - timeA;
+            return (Number(b?.id) || 0) - (Number(a?.id) || 0);
+          })
       : [];
     setCache(cacheKey, activeAds, CACHE_TTL.ads);
     return activeAds;

@@ -31,7 +31,7 @@ import { RootStackParamList } from '../navigation/RootNavigator';
 import { analyticsService } from '../services/analytics.simple';
 import { AppImage } from '../components/AppImage';
 import { AdBanner } from '../components/AdBanner';
-import { InlineAdBanner, AppAd } from '../components/InlineAdBanner';
+import { InlineAdCarousel, AppAd } from '../components/InlineAdBanner';
 
 const { width: screenWidth } = Dimensions.get('window');
 const AD_BANNER_HEIGHT = ((screenWidth - 32) * 406) / 1300; // Ratio 1300x406
@@ -68,7 +68,6 @@ const HomeScreen = () => {
     const [error, setError] = useState<string | null>(null);
     const [homeBannerAd, setHomeBannerAd] = useState<any>(null);
     const [digitaleGeekAds, setDigitaleGeekAds] = useState<AppAd[]>([]);
-    const [digitaleGeekAdIndex, setDigitaleGeekAdIndex] = useState(0);
 
     useEffect(() => {
         loadAllContent();
@@ -76,14 +75,6 @@ const HomeScreen = () => {
         loadDigitaleGeekAds();
         analyticsService.trackScreenView('Home');
     }, []);
-
-    useEffect(() => {
-        if (digitaleGeekAds.length < 2) return;
-        const timer = setInterval(() => {
-            setDigitaleGeekAdIndex((prev) => (prev + 1) % digitaleGeekAds.length);
-        }, 7000);
-        return () => clearInterval(timer);
-    }, [digitaleGeekAds.length]);
 
     // Charger la publicité WordPress pour la zone sous le slider
     const loadHomeBannerAd = async () => {
@@ -102,7 +93,6 @@ const HomeScreen = () => {
         try {
             const ads = await getAdsByZoneSlug(DIGITALE_GEEK_AD_ZONE_SLUG, DIGITALE_GEEK_AD_ZONE_ID);
             setDigitaleGeekAds(Array.isArray(ads) ? ads : []);
-            setDigitaleGeekAdIndex(0);
         } catch (error) {
             console.log('Erreur chargement pub Digitale et Geek:', error);
         }
@@ -163,6 +153,7 @@ const HomeScreen = () => {
         setRefreshing(true);
         clearCache('posts');
         clearCache('ads_');
+        loadDigitaleGeekAds();
 
         try {
             const [
@@ -338,11 +329,11 @@ const HomeScreen = () => {
                 </View>
             )}
 
-            {/* Encart publicitaire app-ad (zone "digitale-et-geek" / ID 20488) juste avant Digitale et Geek */}
+            {/* Carrousel publicitaire app-ad (zone "digitale-et-geek" / ID 20488) juste avant Digitale et Geek */}
             {digitaleGeekAds.length > 0 && (
                 <View style={styles.digitaleGeekAdWrapper}>
-                    <InlineAdBanner
-                        ad={digitaleGeekAds[digitaleGeekAdIndex]}
+                    <InlineAdCarousel
+                        ads={digitaleGeekAds}
                         zone={DIGITALE_GEEK_AD_ZONE_SLUG}
                     />
                 </View>
